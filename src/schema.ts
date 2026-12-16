@@ -36,10 +36,10 @@ export interface EventsFromSchemasOptions {
 }
 
 const SUPPORTED_LIBRARIES =
-  'Zod (v3 and v4) and Effect Schema (via `@xstate/test/effect-schema`)';
+  'Zod (v3 and v4) and Effect Schema (via `@statelyai/test/effect-schema`)';
 
 function unsupported(message: string): never {
-  throw new Error(`[@xstate/test] ${message}`);
+  throw new Error(`[@statelyai/test] ${message}`);
 }
 
 function unsatisfiable(path: string, reason: string): never {
@@ -1221,7 +1221,7 @@ export function arbitraryFromSchema(
   }
   if (isEffectSchema(schema)) {
     return unsupported(
-      `Effect Schema found at '${path}'. Import \`eventsFromSchemas\` from '@xstate/test/effect-schema' to generate from Effect Schemas.`
+      `Effect Schema found at '${path}'. Import \`eventsFromSchemas\` from '@statelyai/test/effect-schema' (or '@xstate/test/effect-schema' if you still use the deprecated package) to generate from Effect Schemas.`
     );
   }
   if (isTypeOnlySchema(schema)) {

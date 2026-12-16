@@ -1,8 +1,8 @@
 /**
- * `@xstate/test` — model-based and property-based testing for XState, built on
+ * `@statelyai/test` — model-based and property-based testing for XState, built on
  * fast-check.
  *
- * `import { ... } from '@xstate/test'` is the only import a test file needs.
+ * `import { ... } from '@statelyai/test'` is the only import a test file needs.
  *
  * `propertyTest()`, `generateTestSuite()` and `testPaths()` are the
  * fast-check-backed entry points: they build the adapter themselves and take

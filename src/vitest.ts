@@ -1,5 +1,5 @@
 /**
- * `@xstate/test/vitest` — registers model tests with Vitest.
+ * `@statelyai/test/vitest` — registers model tests with Vitest.
  *
  * Vitest is imported for its types only. `it` and `test` delegate to Vitest's
  * globals (`test.globals: true`); without globals, wrap Vitest's own `it` with
@@ -186,7 +186,7 @@ function matchesExpectation(
  *
  * ```ts
  * import { it as vitestIt } from 'vitest';
- * import { withModelTests } from '@xstate/test/vitest';
+ * import { withModelTests } from '@statelyai/test/vitest';
  *
  * const it = withModelTests(vitestIt);
  * it.model('the cart matches the model', cartMachine, { sut });
@@ -300,7 +300,7 @@ function fromGlobal(name: 'it' | 'test'): TestAPI & ModelTestAPI {
     const base = (globalThis as Record<string, unknown>)[name];
     if (typeof base !== 'function') {
       throw new Error(
-        `\`${name}\` from @xstate/test/vitest uses Vitest's global \`${name}\`, which is not defined. Set \`test.globals: true\` in the Vitest config, or wrap Vitest's own: \`withModelTests(${name})\`.`
+        `\`${name}\` from @statelyai/test/vitest uses Vitest's global \`${name}\`, which is not defined. Set \`test.globals: true\` in the Vitest config, or wrap Vitest's own: \`withModelTests(${name})\`.`
       );
     }
     return base as TestAPI;

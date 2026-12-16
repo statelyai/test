@@ -1,16 +1,27 @@
 {
-  "name": "@xstate/test",
+  "name": "@statelyai/test",
   "version": "2.0.0-beta.8",
-  "description": "Model-based and property-based testing for XState, built on fast-check",
+  "description": "Test any app with a model: model-based and property-based testing, built on fast-check",
+  "keywords": [
+    "model-based testing",
+    "property-based testing",
+    "state machine",
+    "xstate",
+    "fast-check",
+    "testing",
+    "playwright",
+    "vitest"
+  ],
+  "homepage": "https://github.com/statelyai/xstate/tree/main/packages/statelyai-test#readme",
   "type": "module",
   "sideEffects": false,
   "exports": {
-    ".": "./dist/xstate-test.js",
-    "./paths": "./dist/xstate-test-paths.js",
-    "./schema": "./dist/xstate-test-schema.js",
-    "./vitest": "./dist/xstate-test-vitest.js",
-    "./playwright": "./dist/xstate-test-playwright.js",
-    "./effect-schema": "./dist/xstate-test-effect-schema.js",
+    ".": "./dist/statelyai-test.js",
+    "./paths": "./dist/statelyai-test-paths.js",
+    "./schema": "./dist/statelyai-test-schema.js",
+    "./vitest": "./dist/statelyai-test-vitest.js",
+    "./playwright": "./dist/statelyai-test-playwright.js",
+    "./effect-schema": "./dist/statelyai-test-effect-schema.js",
     "./package.json": "./package.json"
   },
   "files": [
@@ -39,7 +50,7 @@
     "zod": "^4.4.3"
   },
   "preconstruct": {
-    "umdName": "XStateTest",
+    "umdName": "StatelyTest",
     "entrypoints": [
       "./index.ts",
       "./paths.ts",

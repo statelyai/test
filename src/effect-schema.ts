@@ -442,7 +442,7 @@ export function fromEffectSchemas<
 }
 
 /**
- * Same as `eventsFromSchemas` from `@xstate/test`, with Effect Schema
+ * Same as `eventsFromSchemas` from `@statelyai/test`, with Effect Schema
  * support registered.
  *
  * @experimental

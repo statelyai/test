@@ -1,10 +1,10 @@
 /**
  * A dependency-free `TestAdapter` used to exercise the
- * `xstate/graph` property-testing surface from within `@xstate/test`.
+ * `xstate/graph` property-testing surface from within `@statelyai/test`.
  *
  * It is deliberately minimal: a seeded `mulberry32` PRNG, plain
  * `{ sample(rng) }` generators, uniformly random command sequences and no
- * shrinking. Real users should prefer `@xstate/test`.
+ * shrinking. Real users should prefer `@statelyai/test`.
  */
 import type { EventObject, Snapshot } from 'xstate';
 import type {

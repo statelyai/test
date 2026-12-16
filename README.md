@@ -1,12 +1,23 @@
-# `@xstate/test`
+# `@statelyai/test`
 
-Model-based and property-based testing for XState, built on
+Test any app with a model. Model-based and property-based testing, built on
 [fast-check](https://fast-check.dev).
 
-Describe the behavior you expect as a state machine. `@xstate/test` generates
-event sequences from that machine, sends each sequence to the machine and to
-your implementation, and fails when the two disagree or when a property you
+Describe the behavior you expect as a model. `@statelyai/test` generates event
+sequences from that model, sends each sequence to the model and to your
+implementation, and fails when the two disagree or when a property you
 declared stops holding.
+
+The implementation, called the system under test (SUT), can be anything you
+can drive from a test: a React component, a web page through Playwright, an
+HTTP API, a CLI, or a plain object. It does not need to use XState. The model
+is usually an XState machine, which gives you graph paths, coverage, and
+generated payloads for free, but a
+[standalone model](#standalone-models) written as plain TypeScript functions
+works too.
+
+> Previously published as `@xstate/test`. See
+> [Migrating from `@xstate/test`](#migrating-from-xstatetest).
 
 Two functions generate the sequences:
 
@@ -27,36 +38,36 @@ complete worked example.
 - [Concepts](#concepts)
 - [How-to guides](#how-to-guides)
 - [Reference](#reference)
-- [Migrating from `@xstate/test` 0.x and 1.0 beta](#migrating-from-xstatetest-0x-and-10-beta)
+- [Migrating from `@xstate/test`](#migrating-from-xstatetest)
 - [Comparison](#comparison)
 
 ## Installation
 
 ```bash
-pnpm add -D @xstate/test@beta fast-check xstate@beta
+pnpm add -D @statelyai/test@beta fast-check xstate@beta
 ```
 
-Install `xstate` and `fast-check` to use the root `@xstate/test` import.
-The [`@xstate/test/paths` entry point](#run-tests-without-fast-check) requires
+Install `xstate` and `fast-check` to use the root `@statelyai/test` import.
+The [`@statelyai/test/paths` entry point](#run-tests-without-fast-check) requires
 only `xstate`. Install the optional peers needed by the integrations you use:
 
 | Package | Needed for |
 | --- | --- |
 | `zod` (v3.25+ or v4) | Deriving event generators from Zod event schemas. |
-| `effect` (v4) | Deriving event generators from Effect Schemas, through `@xstate/test/effect-schema`. |
-| `@playwright/test` or `playwright` (1.40+) | `@xstate/test/playwright`. |
+| `effect` (v4) | Deriving event generators from Effect Schemas, through `@statelyai/test/effect-schema`. |
+| `@playwright/test` or `playwright` (1.40+) | `@statelyai/test/playwright`. |
 
 ## Run tests without fast-check
 
 <!-- Deterministic exports from src/paths.ts and package.json. -->
 
-Install `@xstate/test@beta` and `xstate@beta`, then import from
-`@xstate/test/paths`. Use `testPaths()` with shortest, simple, or cover
+Install `@statelyai/test@beta` and `xstate@beta`, then import from
+`@statelyai/test/paths`. Use `testPaths()` with shortest, simple, or cover
 planning, an explicit event sequence, or paths computed with `xstate/graph`.
 Use `replayTest()` to run a saved fixture.
 
 ```ts
-import { testPaths } from '@xstate/test/paths';
+import { testPaths } from '@statelyai/test/paths';
 
 await testPaths(cartMachine, {
   pathGenerator: 'shortest',
@@ -69,15 +80,17 @@ Supply payload cases as functions from a seeded random number source, or as
 objects with a `sample(rng)` method. Both forms can also be used in a named
 event case. Provide payloads explicitly when the machine needs them. Use
 `assertTestCoverage()` and `formatTestCoverage()` to check or display
-coverage, and `serializeTestTrace()` to attach a trace to a failure report.
+coverage, `serializeTestTrace()` to attach a trace to a failure report, and
+`formatTestTrace(trace)` to render a trace as the step-by-step text used in
+failure messages.
 
 ## Standalone models
 
 <!-- Standalone model methods and driver from src/model.ts; OpenCode example from test/openCodeModel.ts. -->
 
 Use the experimental `createTestModel()` API for a pure specification written
-with TypeScript functions. Import it from `@xstate/test/paths` or
-`@xstate/test`.
+with TypeScript functions. Import it from `@statelyai/test/paths` or
+`@statelyai/test`.
 
 | Model member | Purpose |
 | --- | --- |
@@ -213,7 +226,7 @@ performs the generated events against a fresh cart for each run.
 ```ts
 // cart.test.ts
 import * as fc from 'fast-check';
-import { createSut, formatTestCoverage, propertyTest } from '@xstate/test';
+import { createSut, formatTestCoverage, propertyTest } from '@statelyai/test';
 import { createCart } from './cart';
 import { cartMachine } from './cart.machine';
 
@@ -289,7 +302,7 @@ skip such events.
 `testPaths()` takes the same `events` and the same `sut`:
 
 ```ts
-import { testPaths } from '@xstate/test';
+import { testPaths } from '@statelyai/test';
 
 test('every simple path matches the model', async () => {
   const { coverage, results } = await testPaths(cartMachine, {
@@ -468,7 +481,7 @@ candidates is generated with `fc.nat()`, so a failing run shrinks towards the
 first candidate. The snapshot type is inferred from the machine:
 
 ```ts
-import { pick } from '@xstate/test';
+import { pick } from '@statelyai/test';
 
 events: {
   REMOVE: pick(
@@ -531,7 +544,7 @@ stable step:
 | Temporal property | `temporal` | An `always`, `never`, `eventually`, `until`, or `respond` property is violated. |
 | SUT comparison | `sut.projectModel` with `session.read` | The SUT's observation differs from the model's projection. |
 | State assertions | `states`, `session.states`, `meta.test` | An assertion for a matching state throws. |
-| SUT check | `session.check` | The function throws, such as the page oracles of `@xstate/test/playwright`. |
+| SUT check | `session.check` | The function throws, such as the page oracles of `@statelyai/test/playwright`. |
 | Reference implementation | `reference` | A second implementation of the same logic disagrees with the model. |
 
 Two oracles are checked once, when the campaign ends, and fail it with a
@@ -660,7 +673,7 @@ To inspect or edit the derived map, call `eventsFromSchemas()` yourself, and
 merge overrides with `mergeEventGenerators()`:
 
 ```ts
-import { eventsFromSchemas, mergeEventGenerators } from '@xstate/test';
+import { eventsFromSchemas, mergeEventGenerators } from '@statelyai/test';
 
 await propertyTest(counterMachine, {
   deriveEvents: false,
@@ -671,12 +684,12 @@ await propertyTest(counterMachine, {
 ```
 
 For Effect Schemas, import `eventsFromSchemas` from
-`@xstate/test/effect-schema`. `fromEffectSchema(schema)` and
+`@statelyai/test/effect-schema`. `fromEffectSchema(schema)` and
 `fromEffectSchemas(map)` from the same entrypoint convert schemas directly:
 
 ```ts
 import * as Schema from 'effect/Schema';
-import { fromEffectSchemas } from '@xstate/test/effect-schema';
+import { fromEffectSchemas } from '@statelyai/test/effect-schema';
 
 await propertyTest(counterMachine, {
   deriveEvents: false,
@@ -852,14 +865,14 @@ them to the model before the next comparison.
 
 ### Test a web page with Playwright
 
-`createPlaywrightSut(page, config)` from `@xstate/test/playwright` returns a
+`createPlaywrightSut(page, config)` from `@statelyai/test/playwright` returns a
 `sut` that drives a Playwright page:
 
 ```ts
 import { test } from '@playwright/test';
 import * as fc from 'fast-check';
-import { propertyTest } from '@xstate/test';
-import { createPlaywrightSut } from '@xstate/test/playwright';
+import { propertyTest } from '@statelyai/test';
+import { createPlaywrightSut } from '@statelyai/test/playwright';
 import { formMachine } from './form.machine';
 
 test('the form matches its model', async ({ page }) => {
@@ -985,11 +998,11 @@ is a runnable version. All options are listed under
 
 ### Run model tests with Vitest
 
-`@xstate/test/vitest` registers a model test in one call. `it.model` runs
+`@statelyai/test/vitest` registers a model test in one call. `it.model` runs
 `propertyTest()`, and `it.paths` runs `testPaths()`:
 
 ```ts
-import { it } from '@xstate/test/vitest';
+import { it } from '@statelyai/test/vitest';
 
 it.model('the cart matches the model', cartMachine, {
   events,
@@ -1027,17 +1040,17 @@ it.model.fails('finds the remove bug', cartMachine, buggyOptions, {
 });
 ```
 
-`it` and `test` from `@xstate/test/vitest` use Vitest's global `it` and
+`it` and `test` from `@statelyai/test/vitest` use Vitest's global `it` and
 `test`, so they need `test.globals: true`. Without globals, wrap Vitest's own:
 
 ```ts
 import { it as vitestIt } from 'vitest';
-import { withModelTests } from '@xstate/test/vitest';
+import { withModelTests } from '@statelyai/test/vitest';
 
 const it = withModelTests(vitestIt);
 ```
 
-`vitest` is an optional peer dependency. `@xstate/test/vitest` imports only
+`vitest` is an optional peer dependency. `@statelyai/test/vitest` imports only
 its types.
 
 ### Check liveness and reachability
@@ -1170,13 +1183,20 @@ import {
   formatTestCoverageHTML,
   formatTestCoverageJUnit,
   testCoverageToJSON
-} from '@xstate/test';
+} from '@statelyai/test';
 
 await writeFile('coverage.md', formatTestCoverage(coverage, { format: 'markdown' }));
 await writeFile('coverage.json', JSON.stringify(testCoverageToJSON(coverage)));
 await writeFile('coverage.xml', formatTestCoverageJUnit(coverage, { suiteName: 'cart' }));
 await writeFile('coverage.html', formatTestCoverageHTML(coverage, { title: 'Cart' }));
 ```
+
+`testCoverageToJSON()` returns versioned, JSON-safe data:
+`{ formatVersion: 1, totals, dimensions, eventCases, temporal, ... }`.
+`totals` holds the campaign counters (`runs`, `steps`, `skipped`,
+`generatedSteps`, `offModelSteps`, `invariantChecks`, `temporalChecks`,
+`clockAdvances`, `sutComparisons`, and so on), and `dimensions` holds the
+covered, uncovered, and unreachable ids for each coverage dimension.
 
 The JUnit report has one `<testcase>` per transition and per state node:
 `<failure>` for uncovered ids and `<skipped>` for unreachable or unknown ones.
@@ -1239,7 +1259,7 @@ that failed. A `testPaths()` path that diverges from its planned states has no
 Save the fixture, and replay it with `replayTest()`:
 
 ```ts
-import { ModelTestFailureError, replayTest, type TestFixture } from '@xstate/test';
+import { ModelTestFailureError, replayTest, type TestFixture } from '@statelyai/test';
 import fixture from './cart-failure.json';
 
 test('regression: removing an item', async () => {
@@ -1317,7 +1337,7 @@ cannot finish, use `replay: 'only'` with an explicit `key`.
 | `key` | machine id and a hash | The subdirectory of `dir`. Defaults to the machine's `id` plus a hash of the event cases, the oracles configured, and the mode. |
 
 `failures: true` uses the defaults. `testPaths()` accepts the same option,
-from both `@xstate/test` and `@xstate/test/paths`.
+from both `@statelyai/test` and `@statelyai/test/paths`.
 Two tests that run the same machine with different oracles, such as a
 `sut` that differs only in its implementation, share the default key; set
 `key` so each replays only its own failures.
@@ -1335,8 +1355,8 @@ this is the `TestFailureStore` interface.
 
 `failures: true` and `failures: { dir, replay, key }` use the file-system
 store, which requires Node.js: it loads `node:fs/promises`, `node:path`, and
-`node:crypto` when a run reads or writes failures. Importing `@xstate/test`
-or `@xstate/test/paths` does not load them. In other runtimes, pass a custom
+`node:crypto` when a run reads or writes failures. Importing `@statelyai/test`
+or `@statelyai/test/paths` does not load them. In other runtimes, pass a custom
 `TestFailureStore`.
 
 ### Record an offline regression suite
@@ -1346,7 +1366,7 @@ that preserves the covered transitions and state nodes:
 
 ```ts
 import { writeFile } from 'node:fs/promises';
-import { generateTestSuite, testSuiteToJSON } from '@xstate/test';
+import { generateTestSuite, testSuiteToJSON } from '@statelyai/test';
 
 const suite = await generateTestSuite(cartMachine, {
   seed: 1,
@@ -1361,7 +1381,7 @@ Replaying generates nothing, so the suite runs the same way every time:
 
 ```ts
 import { readFile } from 'node:fs/promises';
-import { describeTestSuite, parseTestSuite } from '@xstate/test';
+import { describeTestSuite, parseTestSuite } from '@statelyai/test';
 
 const suite = parseTestSuite(await readFile('cart.suite.json', 'utf8'));
 
@@ -1386,7 +1406,7 @@ on `getCurrentScheduler()`. This SUT commits each increment asynchronously, so
 some orderings let `read()` return a stale count, and the campaign fails:
 
 ```ts
-import { getCurrentScheduler, withScheduledSut } from '@xstate/test';
+import { getCurrentScheduler, withScheduledSut } from '@statelyai/test';
 
 await propertyTest(counterMachine, {
   scheduler: true,
@@ -1418,7 +1438,7 @@ scheduler is reordered.
 operations could have come from some sequential order:
 
 ```ts
-import { checkLinearizable } from '@xstate/test';
+import { checkLinearizable } from '@statelyai/test';
 
 const result = checkLinearizable(
   [
@@ -1441,12 +1461,16 @@ result.witness; // the sequential order that explains the history
 `truncated: true` means the search stopped at `maxExplored` (default `100000`)
 before deciding. It is not proof of a bug.
 
+Responses are compared with deep equality. Pass `equalResponse(model,
+observed)` on the model when the SUT returns a value that only needs to match
+in part, such as a record with a server-generated id.
+
 `runParallelPropertyCommands(machine, options)` runs a sequential `prefix`,
 then runs `branches` concurrently against the SUT, and checks the recorded
 history against the machine's own `transition()`:
 
 ```ts
-import { runParallelPropertyCommands } from '@xstate/test';
+import { runParallelPropertyCommands } from '@statelyai/test';
 
 const result = await runParallelPropertyCommands(counterMachine, {
   prefix: [{ type: 'INC', by: 1 }],
@@ -1466,6 +1490,8 @@ result.linearizable; // true
 ```
 
 When `send` resolves to `undefined`, the response is read with `read()`.
+`runParallelPropertyCommands()` also accepts `input`, `maxExplored`, and
+`equalResponse`, with the same meaning as for `checkLinearizable()`.
 
 `concurrency` (2 to 4, `mode: 'pure'` only) makes `propertyTest()` generate
 **rounds** as well as single steps. A round sends up to that many events in
@@ -1615,7 +1641,7 @@ adapter without shrinking.
 <!-- Public exports from src/index.ts. -->
 
 `createTestModel(model)` runs and replays [standalone models](#standalone-models).
-It is also available from `@xstate/test/paths`.
+It is also available from `@statelyai/test/paths`.
 
 Other entry points and helpers include:
 
@@ -1623,7 +1649,7 @@ Other entry points and helpers include:
 | --- | --- |
 | `propertyTest(source, options)` | Runs a random-sequence campaign. Resolves with `{ coverage }`. |
 | `testPaths(source, options?)` | Runs generated paths. Resolves with `{ coverage, results }`. |
-| `createSut(logic, config)` | Creates a SUT with a typed event handler map. Also available from `@xstate/test/paths`. |
+| `createSut(logic, config)` | Creates a SUT with a typed event handler map. Also available from `@statelyai/test/paths`. |
 | `createSourceCoverageSession(machine, control, options)` | Experimental execution sessions for instrumented source coverage. Requires the instrumented module's file-local `control` and an exact `options.runtimeId`. See [source-backed transition coverage](https://github.com/statelyai/xstate/blob/next/docs/model-based-testing.md#source-backed-transition-coverage). |
 | `generateTestSuite(source, options)` | Records an offline suite from a passing campaign. |
 | `pick(select, toPayload?)` | An event case that picks its payload from the current snapshot, with a fast-check index. |
@@ -1662,10 +1688,10 @@ Subpath entrypoints:
 
 | Entrypoint | Exports |
 | --- | --- |
-| `@xstate/test/playwright` | `createPlaywrightSut`, `PlaywrightOracleError`, and the types `PlaywrightPage`, `PlaywrightSutConfig`, `PlaywrightEventAction`, `PlaywrightMock`, `PlaywrightOracles`, `PlaywrightTestInfo`. |
-| `@xstate/test/vitest` | `it` and `test` with `.model` and `.paths`, and `withModelTests`. |
-| `@xstate/test/effect-schema` | `eventsFromSchemas` with Effect Schema support, `fromEffectSchema`, `fromEffectSchemas`. |
-| `@xstate/test/schema` | `eventsFromSchemas`, `arbitraryFromSchema`, `mergeEventGenerators`. |
+| `@statelyai/test/playwright` | `createPlaywrightSut`, `PlaywrightOracleError`, and the types `PlaywrightPage`, `PlaywrightSutConfig`, `PlaywrightEventAction`, `PlaywrightMock`, `PlaywrightOracles`, `PlaywrightTestInfo`. |
+| `@statelyai/test/vitest` | `it` and `test` with `.model` and `.paths`, and `withModelTests`. |
+| `@statelyai/test/effect-schema` | `eventsFromSchemas` with Effect Schema support, `fromEffectSchema`, `fromEffectSchemas`. |
+| `@statelyai/test/schema` | `eventsFromSchemas`, `arbitraryFromSchema`, `mergeEventGenerators`. |
 
 ### Shared options
 
@@ -1674,7 +1700,7 @@ Subpath entrypoints:
 | Option | Default | Description |
 | --- | --- | --- |
 | `events` | `{}` | Event types and their generators. See [Events](#events). |
-| `deriveEvents` | `true` | Derives generators for event types with a runtime schema that `events` does not configure. `@xstate/test` only. |
+| `deriveEvents` | `true` | Derives generators for event types with a runtime schema that `events` does not configure. `@statelyai/test` only. |
 | `sut` | none | The system under test. See [`sut`](#sut). |
 | `states` | none | Per-state assertions, run after every stable step. |
 | `invariant` | none | `(context) => void`. Throws to fail the step. |
@@ -1766,7 +1792,7 @@ snapshot through `restoreSnapshot`:
 ```ts
 import type { Snapshot } from 'xstate';
 import { restoreActor } from 'xstate/persist';
-import { replayTest } from '@xstate/test/paths';
+import { replayTest } from '@statelyai/test/paths';
 
 await replayTest(machine, fixture, {
   restoreSnapshot: (snapshot) =>
@@ -1801,7 +1827,7 @@ In addition to the shared options:
 | `commands` | none | Generators for `advance` (milliseconds), `checkpoint` (`{ label? }`), and `stop` (`{}`) commands. Each may be `{ generate, weight }`. |
 | `until` | none | Stop condition. See below. Enables batching. |
 | `batchRuns` | `25` | Runs per batch when batching. |
-| `maxRuns` | `100` | Total runs when batching. In `@xstate/test`, defaults to `numRuns` when that is set. |
+| `maxRuns` | `100` | Total runs when batching. In `@statelyai/test`, defaults to `numRuns` when that is set. |
 | `frontiers` | none | An array of paths, `{ paths, select?, runsPerFrontier? }`, `'auto'`, `{ strategy: 'uncovered', maxFrontiers?, runsPerFrontier?, limit? }`, or `{ strategy: 'target', maxFrontiers?, runsPerFrontier? }`. |
 | `swarm` | `false` | `true`, or `{ minCases?, seed? }`. |
 | `offModelRatio` | none | Share of off-model steps (0 to 1) each run steers toward. See [Events](#events). |
@@ -1829,7 +1855,7 @@ half the declared cases, rounded up, and `seed` is `0`.
 
 ### fast-check options
 
-`propertyTest()` and `generateTestSuite()` from `@xstate/test` pass these
+`propertyTest()` and `generateTestSuite()` from `@statelyai/test` pass these
 options to fast-check:
 
 | Option | Description |
@@ -1887,7 +1913,8 @@ runner sends that event. Configure payload generation in the runner's
 
 `reference` has the same structure: `create()` returns
 `{ transition(event), read(), stop?, dispose? }`, and `projectModel` is
-required.
+required. `projectReference(observed)` optionally normalizes what the
+reference's `read()` returns before the comparison.
 
 ### Temporal properties
 
@@ -2121,12 +2148,39 @@ assignable.
 A failing campaign with `testInfo` also attaches `fixture.json`, the failure's
 `TestFixture`.
 
-## Migrating from `@xstate/test` 0.x and 1.0 beta
+## Migrating from `@xstate/test`
 
-`@xstate/test` 2.0 requires XState v6. The path functions
+`@statelyai/test` is the new name of `@xstate/test`. It was renamed because it
+tests any app, not only apps built with XState.
+
+### From `@xstate/test` 2.0 beta
+
+The API is the same. Change the package and the imports:
+
+```bash
+pnpm remove @xstate/test
+pnpm add -D @statelyai/test@beta
+```
+
+| `@xstate/test` 2.0 beta | `@statelyai/test` |
+| --- | --- |
+| `@xstate/test` | `@statelyai/test` |
+| `@xstate/test/paths` | `@statelyai/test/paths` |
+| `@xstate/test/schema` | `@statelyai/test/schema` |
+| `@xstate/test/effect-schema` | `@statelyai/test/effect-schema` |
+| `@xstate/test/vitest` | `@statelyai/test/vitest` |
+| `@xstate/test/playwright` | `@statelyai/test/playwright` |
+
+`@xstate/test` 2.0 is a deprecated package that re-exports `@statelyai/test`,
+so existing imports keep working until the next major version. Saved failures
+stay in `.xstate-test/` and replay as before.
+
+### From `@xstate/test` 0.x and 1.0 beta
+
+Version 2.0 requires XState v6. The path functions
 (`getShortestPaths()`, `getSimplePaths()`) moved to `xstate/graph`.
 
-### From 1.0 beta
+#### From 1.0 beta
 
 The `sut` option of `testPaths()` replaces `path.test({ events, states })`,
 and adds coverage and replay fixtures. Pass `paths` to run specific paths.
@@ -2177,7 +2231,7 @@ Other changes:
 | `TestPathResult`, `TestStepResult` | `TestPathRunResult`: `{ path, passed, error }`. Use `ModelTestFailureError.trace` for step detail. |
 | `meta.test(testContext, state)` | `meta.test(session, snapshot)`: the first argument is the SUT session. |
 
-### From 0.x
+#### From 0.x
 
 | 0.x | 2.0 |
 | --- | --- |
@@ -2214,9 +2268,9 @@ await testPaths(machine, {
 
 ## Comparison
 
-| | `@xstate/test` 2.0 | fast-check alone | Playwright alone | `@xstate/test` 0.x and 1.0 beta |
+| | `@statelyai/test` 2.0 | fast-check alone | Playwright alone | `@xstate/test` 0.x and 1.0 beta |
 | --- | --- | --- | --- | --- |
-| Model | An XState machine | Hand-written model and `Command` classes | None | An XState machine |
+| Model | An XState machine, or a standalone model of TypeScript functions | Hand-written model and `Command` classes | None | An XState machine |
 | Sequences | Graph paths and random sequences | Random sequences | Hand-written scenarios | Graph paths |
 | Payloads | Generated, or derived from Zod and Effect schemas | Generated | Hand-written | Fixed `cases` |
 | Shrinking | Yes, with `propertyTest()` | Yes | No | No |
@@ -2224,4 +2278,4 @@ await testPaths(machine, {
 | Coverage | States, transitions, pairs, requirements, event cases | None | None | State nodes |
 | Replay | Portable JSON fixtures, a failure store replayed first, and fast-check seeds | Seeds and paths | Traces | None |
 | Invoked actors and delays | `mode: 'executed'` with stubbed outcomes and a simulated clock | Hand-written | Real services and `page.clock` | Not modeled |
-| UI | `@xstate/test/playwright` | Manual | Native | Manual executors |
+| UI | `@statelyai/test/playwright` | Manual | Native | Manual executors |
