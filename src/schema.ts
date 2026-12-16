@@ -1089,7 +1089,9 @@ function fromZodDef(
     }
     case 'record': {
       // A Zod v4 record whose keys form a finite set (`z.enum()`,
-      // `z.literal()`) requires every key; `z.partialRecord()` clears the set.
+      // `z.literal()`) requires every key. `z.partialRecord()` makes every key
+      // optional: Zod 4.6+ marks it with `def.partial`, earlier versions clear
+      // the key set.
       const keys = (def.keyType as { _zod?: { values?: Set<unknown> } })?._zod
         ?.values;
       if (keys) {
@@ -1102,7 +1104,9 @@ function fromZodDef(
           }
           model[String(key)] = fromZod(def.valueType, `${path}.${key}`);
         }
-        return fc.record(model);
+        return (def as { partial?: boolean }).partial
+          ? fc.record(model, { requiredKeys: [] })
+          : fc.record(model);
       }
       return fc.dictionary(
         fromZod(def.keyType, `${path}.<key>`) as fc.Arbitrary<string>,
