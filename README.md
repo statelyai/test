@@ -1,7 +1,13 @@
 # `@statelyai/test`
 
-Test any app with a model. Model-based and property-based testing, built on
-[fast-check](https://fast-check.dev).
+Test any app with a model.
+
+`@statelyai/test` is a model-based testing library. You describe how your app
+should behave, and it generates the tests: graph paths that cover every state
+and transition, property-based runs that shrink a failure to a minimal
+counterexample (built on [fast-check](https://fast-check.dev)), and
+deterministic simulation with seeded runs, a simulated clock, and scheduled
+concurrency, so every failure replays exactly.
 
 Describe the behavior you expect as a model. `@statelyai/test` generates event
 sequences from that model, sends each sequence to the model and to your
@@ -10,11 +16,12 @@ declared stops holding.
 
 The implementation, called the system under test (SUT), can be anything you
 can drive from a test: a React component, a web page through Playwright, an
-HTTP API, a CLI, or a plain object. It does not need to use XState. The model
-is usually an XState machine, which gives you graph paths, coverage, and
-generated payloads for free, but a
+HTTP API, a CLI, or a plain object. It does not need to use XState. Models are
+usually written as state machines with `createMachine()`, which gives you
+graph paths, coverage, and generated payloads for free, and a
 [standalone model](#standalone-models) written as plain TypeScript functions
-works too.
+works too. `@statelyai/test` runs models with
+[XState](https://github.com/statelyai/xstate) v6 internally.
 
 > Previously published as `@xstate/test`. See
 > [Migrating from `@xstate/test`](#migrating-from-xstatetest).
@@ -27,7 +34,7 @@ Two functions generate the sequences:
 
 Both take the same options, return the same coverage object, and throw the
 same `ModelTestFailureError`.
-[`examples/property-testing-cart`](../../examples/property-testing-cart) is the
+[`examples/property-testing-cart`](./examples/property-testing-cart) is the
 complete worked example.
 
 - [Installation](#installation)
@@ -47,9 +54,12 @@ complete worked example.
 pnpm add -D @statelyai/test@beta fast-check xstate@beta
 ```
 
-Install `xstate` and `fast-check` to use the root `@statelyai/test` import.
-The [`@statelyai/test/paths` entry point](#run-tests-without-fast-check) requires
-only `xstate`. Install the optional peers needed by the integrations you use:
+`fast-check` is needed for the root `@statelyai/test` import. The
+[`@statelyai/test/paths` entry point](#run-tests-without-fast-check) works
+without it. `xstate` is a dependency of `@statelyai/test`; install it yourself
+to write models with `createMachine()`, and keep it on the same v6 beta so
+both share one copy. Install the optional peers needed by the integrations you
+use:
 
 | Package | Needed for |
 | --- | --- |
@@ -61,7 +71,7 @@ only `xstate`. Install the optional peers needed by the integrations you use:
 
 <!-- Deterministic exports from src/paths.ts and package.json. -->
 
-Install `@statelyai/test@beta` and `xstate@beta`, then import from
+Install `@statelyai/test@beta`, then import from
 `@statelyai/test/paths`. Use `testPaths()` with shortest, simple, or cover
 planning, an explicit event sequence, or paths computed with `xstate/graph`.
 Use `replayTest()` to run a saved fixture.
@@ -339,7 +349,7 @@ generator never takes it.
 
 When the cart and the machine disagree, both functions throw a
 `ModelTestFailureError` that shows the failing sequence step by step. See
-[What a failure looks like](../../examples/property-testing-cart#what-a-failure-looks-like)
+[What a failure looks like](./examples/property-testing-cart#what-a-failure-looks-like)
 in the cart example.
 
 ## Concepts
@@ -992,7 +1002,7 @@ sut: createPlaywrightSut(page, {
 A mock runs before the event action, only when the resolved case differs from
 the last one applied. Routes a mock installs are removed before another case's
 mock is applied and when the run ends.
-[`examples/property-testing-playwright`](../../examples/property-testing-playwright)
+[`examples/property-testing-playwright`](./examples/property-testing-playwright)
 is a runnable version. All options are listed under
 [`createPlaywrightSut()`](#createplaywrightsut) in the reference.
 
@@ -1069,7 +1079,7 @@ must happen:
 
 This cart machine invokes `pay` from a `paying` state, which moves to `done`
 on success and back to `shopping` on failure, as in the
-[cart example](../../examples/property-testing-cart):
+[cart example](./examples/property-testing-cart):
 
 ```ts
 const whileShopping = ({ snapshot }) => snapshot.matches('shopping');

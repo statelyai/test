@@ -1,0 +1,11 @@
+{
+  "mode": "pre",
+  "tag": "beta",
+  "initialVersions": {
+    "@statelyai/test": "2.0.0-beta.8",
+    "@statelyai/test-example-model-based-testing": "0.0.0",
+    "@statelyai/test-example-property-testing-cart": "0.0.0",
+    "@statelyai/test-example-property-testing-playwright": "0.0.0"
+  },
+  "changesets": []
+}

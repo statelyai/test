@@ -1,5 +1,5 @@
 /**
- * Runs the code examples in `packages/statelyai-test/README.md`. Each `it` is
+ * Runs the code examples in `README.md`. Each `it` is
  * named after the README section its snippet comes from, so a failure here
  * points at the section that went stale.
  */

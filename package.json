@@ -12,16 +12,42 @@
     "playwright",
     "vitest"
   ],
-  "homepage": "https://github.com/statelyai/xstate/tree/main/packages/statelyai-test#readme",
+  "homepage": "https://github.com/statelyai/test#readme",
+  "bugs": {
+    "url": "https://github.com/statelyai/test/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/statelyai/test.git"
+  },
+  "license": "MIT",
   "type": "module",
   "sideEffects": false,
   "exports": {
-    ".": "./dist/statelyai-test.js",
-    "./paths": "./dist/statelyai-test-paths.js",
-    "./schema": "./dist/statelyai-test-schema.js",
-    "./vitest": "./dist/statelyai-test-vitest.js",
-    "./playwright": "./dist/statelyai-test-playwright.js",
-    "./effect-schema": "./dist/statelyai-test-effect-schema.js",
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./paths": {
+      "types": "./dist/paths.d.ts",
+      "default": "./dist/paths.js"
+    },
+    "./schema": {
+      "types": "./dist/schema.d.ts",
+      "default": "./dist/schema.js"
+    },
+    "./vitest": {
+      "types": "./dist/vitest.d.ts",
+      "default": "./dist/vitest.js"
+    },
+    "./playwright": {
+      "types": "./dist/playwright.d.ts",
+      "default": "./dist/playwright.js"
+    },
+    "./effect-schema": {
+      "types": "./dist/effect-schema.d.ts",
+      "default": "./dist/effect-schema.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
@@ -29,36 +55,25 @@
     "README.md",
     "LICENSE"
   ],
-  "repository": {
-    "type": "git",
-    "url": "git+ssh://git@github.com/statelyai/xstate.git"
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "test:examples": "pnpm --filter './examples/*' test",
+    "changeset": "changeset",
+    "version": "changeset version",
+    "release": "pnpm build && changeset publish",
+    "prepublishOnly": "pnpm build"
   },
-  "license": "MIT",
+  "dependencies": {
+    "xstate": "^6.0.0-beta.13"
+  },
   "peerDependencies": {
     "effect": "^4.0.0",
     "fast-check": "^4.9.0",
     "vitest": "^3.0.0 || ^4.0.0",
-    "xstate": "workspace:^",
     "zod": "^3.25.0 || ^4.0.0"
-  },
-  "devDependencies": {
-    "@playwright/test": "^1.65.1",
-    "effect": "4.0.6",
-    "fast-check": "^4.9.0",
-    "vitest": "^3.2.7",
-    "xstate": "workspace:^",
-    "zod": "^4.4.3"
-  },
-  "preconstruct": {
-    "umdName": "StatelyTest",
-    "entrypoints": [
-      "./index.ts",
-      "./paths.ts",
-      "./effect-schema.ts",
-      "./schema.ts",
-      "./playwright.ts",
-      "./vitest.ts"
-    ]
   },
   "peerDependenciesMeta": {
     "fast-check": {
@@ -73,5 +88,19 @@
     "zod": {
       "optional": true
     }
+  },
+  "devDependencies": {
+    "@changesets/cli": "^2.31.1",
+    "@playwright/test": "^1.65.1",
+    "@types/node": "^25.2.1",
+    "effect": "4.0.6",
+    "fast-check": "^4.9.0",
+    "typescript": "npm:@typescript/typescript6@^6.0.2",
+    "vitest": "^3.2.7",
+    "zod": "^4.4.3"
+  },
+  "packageManager": "pnpm@11.8.0",
+  "engines": {
+    "node": ">=20"
   }
 }

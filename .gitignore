@@ -1,0 +1,6 @@
+node_modules/
+dist/
+.xstate-test/
+test-results/
+coverage/
+*.log
