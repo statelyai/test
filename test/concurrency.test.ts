@@ -734,6 +734,27 @@ describe('roundOrder', () => {
       expect(failure.message).toMatch(/Round \[HOLD \| RELEASE\]/);
     });
 
+    it('keeps deferred picks under offModelRatio', async () => {
+      // HOLD is 'unsendable' and only sent on-model; RELEASE probes the
+      // empty seat. A high ratio must still steer rounds toward probes.
+      const { sut } = seatSut({ losesSameTickRelease: false });
+      const result = await propertyTest(seatMachine, {
+        seed: 1,
+        numRuns: 50,
+        concurrency: 2,
+        roundOrder: 'sent',
+        offModelRatio: 0.8,
+        events: {
+          HOLD: { generate: fc.constant({}), offModel: 'unsendable' },
+          RELEASE: fc.constant({})
+        },
+        sut
+      });
+      expect(
+        result.coverage.offModelSteps / result.coverage.steps
+      ).toBeGreaterThan(0.75);
+    });
+
     it('never sends a RELEASE that only a later HOLD would enable', async () => {
       const { sut, releasedWhileEmpty } = seatSut({
         losesSameTickRelease: false

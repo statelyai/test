@@ -2183,7 +2183,11 @@ export class PropertyScenarioRunner<
       this.snapshot.status === 'active' &&
       (descriptor?.when?.({ snapshot: this.snapshot, event }) ?? true);
     if (deferUnsendable && descriptor?.offModel === 'unsendable') {
-      // Checked by `unsendableInSomeOrder` in send order.
+      // Its position is checked by `unsendableInSomeOrder` in send order.
+      // If kept, it is sent on-model, so the ratio counts it as on-model.
+      if (canRun && this.offModelRatio !== undefined) {
+        canRun = this.keepForOffModelRatio(false);
+      }
     } else if (
       canRun &&
       (descriptor?.offModel === 'unsendable' ||
