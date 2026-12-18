@@ -171,7 +171,15 @@ export type TestCommand<TEvent extends EventObject = EventObject> =
        */
       readonly drain?: true;
     }
-  | { readonly type: 'checkpoint'; readonly label?: string }
+  | {
+      readonly type: 'checkpoint';
+      readonly label?: string;
+      /**
+       * Set on the step a drain adds to read a lagging SUT again. It is a
+       * stable step, and the session's `checkpoint()` hook is not called.
+       */
+      readonly drain?: true;
+    }
   | {
       /** Queues the next resolution of a stubbed invoke source. */
       readonly type: 'outcome';
@@ -1482,6 +1490,8 @@ class DueTrackingClock extends SimulatedClock {
   private leadNow: number | undefined;
   /** Timer callbacks run so far; a change means a timer fired. */
   public fired = 0;
+  /** The clock's time when the last timer callback ran. */
+  public lastFiredAt: number | undefined;
 
   public override now() {
     return this.leadNow ?? super.now();
@@ -1501,6 +1511,7 @@ class DueTrackingClock extends SimulatedClock {
     const id: unknown = super.setTimeout((...args: any[]) => {
       this.dueTimes.delete(id);
       this.fired++;
+      this.lastFiredAt = this.now();
       fn(...args);
     }, timeout);
     this.dueTimes.set(id, dueAt);
@@ -1845,6 +1856,11 @@ export class PropertyScenarioRunner<
   private readonly inconclusiveTemporalIds: string[] = [];
   /** Milliseconds advanced on the run's clock. */
   private elapsedMs = 0;
+  /**
+   * During an executed `advance` step: when, on the run's clock, the last
+   * timer fired. Time bounds judge a response by it, not by the step's end.
+   */
+  private settledAtMs: number | undefined;
   /** Maximum drain steps after the generated ones; `0` disables draining. */
   private drainMaxSteps = DEFAULT_DRAIN_STEPS;
   /** Set while the runner adds drain steps. */
@@ -3029,7 +3045,7 @@ export class PropertyScenarioRunner<
         await this.receiveOutput(true);
       }
     } else if (command.type === 'checkpoint') {
-      await this.checkpoint(command.label);
+      await this.checkpoint(command.label, command.drain === true);
     } else {
       await this.stop();
     }
@@ -3151,6 +3167,8 @@ export class PropertyScenarioRunner<
   ): Promise<void> {
     const previousSnapshot = this.snapshot;
     const execution = this.execution!;
+    const clockStart = execution.clock.now();
+    const firedBefore = execution.clock.fired;
     // A SUT that owns a clock (fake timers or a deterministic simulation
     // runtime) moves with the model in segments that end at each model due
     // time, and at every millisecond while a model actor has work in flight
@@ -3234,28 +3252,53 @@ export class PropertyScenarioRunner<
         this.stableStep
       );
     }
-    const observation = await this.checkStable(
-      undefined,
-      previousSnapshot,
-      this.snapshot,
-      []
-    );
-    (entry as { observation?: TestObservation }).observation = observation;
+    // The state the step ends in was produced by the last timer that fired,
+    // which can be well before the end of a long advance.
+    this.settledAtMs =
+      execution.clock.fired !== firedBefore &&
+      execution.clock.lastFiredAt !== undefined
+        ? this.elapsedMs -
+          milliseconds +
+          (execution.clock.lastFiredAt - clockStart)
+        : undefined;
+    try {
+      const observation = await this.checkStable(
+        undefined,
+        previousSnapshot,
+        this.snapshot,
+        []
+      );
+      (entry as { observation?: TestObservation }).observation = observation;
+    } finally {
+      this.settledAtMs = undefined;
+    }
   }
 
-  public async checkpoint(label?: string): Promise<void> {
+  public async checkpoint(label?: string, drain = false): Promise<void> {
     this.assertStarted();
     this.recordGeneratedCommand();
     const entry: TestRuntimeTimelineEntry<TSnapshot, TEvent> = {
       kind: 'command',
       index: this.timeline.length,
-      command: { type: 'checkpoint', label },
+      command: drain
+        ? { type: 'checkpoint', label, drain: true }
+        : { type: 'checkpoint', label },
       previousSnapshot: this.snapshot,
       snapshot: this.snapshot,
       effects: [],
       transitionIds: []
     };
     this.timeline.push(entry);
+    if (drain) {
+      const observation = await this.checkStable(
+        undefined,
+        this.snapshot,
+        this.snapshot,
+        []
+      );
+      (entry as { observation?: TestObservation }).observation = observation;
+      return;
+    }
     await this.sutSession?.checkpoint?.(label);
     this.coverage.checkpoints++;
     const observation = await this.compareObservations();
@@ -3424,8 +3467,9 @@ export class PropertyScenarioRunner<
       this.disagreeSince !== undefined &&
       this.sutSession?.read
     ) {
-      // The model is quiet but the SUT still lags: settle and read it again.
-      return () => this.checkpoint('drain');
+      // The model is quiet but the SUT still lags: settle and read it again,
+      // as a stable step that temporal properties see.
+      return () => this.checkpoint('drain', true);
     }
     return next;
   }
@@ -3449,6 +3493,12 @@ export class PropertyScenarioRunner<
         return () => this.outcome(src, outcome, true);
       }
     }
+    // A due delay runs before giving up on pending work: it may be the
+    // timeout that ends the wait.
+    const due = execution.clock.nextDueIn();
+    if (due !== undefined) {
+      return () => this.advance(due, true);
+    }
     if (
       registry.waitingSources().length ||
       execution.getPendingActors().length
@@ -3456,10 +3506,6 @@ export class PropertyScenarioRunner<
       // A stub with no outcome to deliver, or real asynchronous work that
       // outlived the step's settling: the drain cannot move it.
       return 'blocked';
-    }
-    const due = execution.clock.nextDueIn();
-    if (due !== undefined) {
-      return () => this.advance(due, true);
     }
     return 'quiet';
   }
@@ -3954,7 +4000,7 @@ export class PropertyScenarioRunner<
             if (
               lateForTimeBound(
                 definition.within,
-                context.elapsed - state.pendingSinceMs!
+                (this.settledAtMs ?? context.elapsed) - state.pendingSinceMs!
               )
             ) {
               this.failTemporal(definition);
@@ -3987,7 +4033,7 @@ export class PropertyScenarioRunner<
       }
       if (
         state.satisfied &&
-        lateForTimeBound(definition.within, context.elapsed)
+        lateForTimeBound(definition.within, this.settledAtMs ?? context.elapsed)
       ) {
         this.failTemporal(definition);
       }

@@ -213,6 +213,95 @@ describe('checkModel()', () => {
     });
   });
 
+  it('sends case events that only a wildcard handler accepts', async () => {
+    const payments = createMachine({
+      id: 'payments',
+      schemas: { events: { 'payment.*': types<{ failed?: boolean }>() } },
+      initial: 'idle',
+      states: {
+        idle: {
+          on: {
+            'payment.*': ({ event }) =>
+              event.failed ? { target: 'invalid' } : { target: 'paid' }
+          }
+        },
+        paid: {},
+        invalid: {}
+      }
+    });
+    const result = await checkModel(payments, {
+      cases: { 'payment.declined': [{ failed: true }] } as never,
+      temporal: [
+        {
+          type: 'never',
+          id: 'never-invalid',
+          predicate: ({ snapshot }) => snapshot.matches('invalid')
+        }
+      ]
+    });
+    expect(result.violations[0]?.counterexample.prefix).toEqual([
+      { type: 'payment.declined', failed: true }
+    ]);
+  });
+
+  it('offers only the timer due first', async () => {
+    const waiting = createMachine({
+      id: 'waiting',
+      initial: 'waiting',
+      states: {
+        waiting: {
+          after: { 100: { target: 'ready' }, 200: { target: 'failed' } }
+        },
+        ready: {},
+        failed: {}
+      }
+    });
+    const result = await checkModel(waiting, {
+      temporal: [
+        {
+          type: 'never',
+          id: 'never-failed',
+          predicate: ({ snapshot }) => snapshot.matches('failed')
+        }
+      ]
+    });
+    expect(result.holds).toEqual(['never-failed']);
+  });
+
+  it('does not count different timers as one fairness obligation', async () => {
+    // TOGGLE leaves each state before its timer fires, so neither timer
+    // stays enabled: toggling forever is a fair run that never finishes.
+    const toggling = createMachine({
+      id: 'toggling',
+      schemas: { events: { TOGGLE: types<{}>() } },
+      initial: 'a',
+      states: {
+        a: {
+          on: { TOGGLE: { target: 'b' } },
+          after: { 100: { target: 'done' } }
+        },
+        b: {
+          on: { TOGGLE: { target: 'a' } },
+          after: { 100: { target: 'done' } }
+        },
+        done: {}
+      }
+    });
+    const result = await checkModel(toggling, {
+      temporal: [
+        {
+          type: 'eventually',
+          id: 'finishes',
+          predicate: ({ snapshot }) => snapshot.matches('done')
+        }
+      ]
+    });
+    expect(result.violations[0]?.counterexample).toMatchObject({
+      prefix: [],
+      cycle: [{ type: 'TOGGLE' }, { type: 'TOGGLE' }]
+    });
+  });
+
   it('skips bounded and monitor properties', async () => {
     const result = await checkModel(cart, {
       temporal: [

@@ -211,6 +211,51 @@ describe('drain', () => {
   });
 });
 
+describe('drain with pending work', () => {
+  it('fires a due timeout while a real actor is still pending', async () => {
+    const request = setup({
+      schemas: { events: { START: types<{}>() } },
+      actors: {
+        hang: createAsyncLogic({ run: () => new Promise<never>(() => {}) })
+      }
+    }).createMachine({
+      id: 'request',
+      initial: 'idle',
+      states: {
+        idle: { on: { START: { target: 'loading' } } },
+        loading: {
+          invoke: { src: 'hang' },
+          after: { 1000: { target: 'timedOut' } }
+        },
+        timedOut: {}
+      }
+    });
+    const { coverage } = await propertyTest(request, {
+      seed: 1,
+      numRuns: 10,
+      mode: 'executed',
+      events: {
+        START: {
+          generate: fc.constant({}),
+          when: ({ snapshot }) => snapshot.matches('idle')
+        }
+      },
+      temporal: [
+        {
+          type: 'respond',
+          id: 'times-out',
+          trigger: ({ snapshot }) => snapshot.matches('loading'),
+          response: ({ snapshot }) => snapshot.matches('timedOut')
+        }
+      ]
+    });
+    expect(coverage.temporal.counts['times-out']).toMatchObject({
+      failed: 0,
+      inconclusive: 0
+    });
+  });
+});
+
 describe('time bounds', () => {
   const slow = createMachine({
     id: 'toast',
@@ -273,6 +318,27 @@ describe('time bounds', () => {
       within: { ms: 1000 },
       verdict: 'violated'
     });
+  });
+
+  it('judges a response by when its timer fired, not by the end of a long advance', async () => {
+    const { coverage } = await propertyTest(slow, {
+      seed: 1,
+      numRuns: 20,
+      mode: 'executed',
+      drain: false,
+      events: {
+        SAVE: {
+          generate: fc.constant({}),
+          when: ({ snapshot }) => snapshot.matches('idle')
+        }
+      },
+      commands: { advance: fc.constant(6000) },
+      temporal: [clears(5000)]
+    });
+    expect(coverage.temporal.counts['toast-clears'].failed).toBe(0);
+    expect(coverage.temporal.counts['toast-clears'].satisfied).toBeGreaterThan(
+      0
+    );
   });
 
   it('counts pure-mode advance commands as elapsed time', async () => {
@@ -406,6 +472,26 @@ describe('SUT observation', () => {
     });
     // A run that ends on INC re-reads the SUT while draining.
     expect(coverage.exploration.drainSteps).toBeGreaterThan(0);
+  });
+
+  it('shows the drain re-read to temporal properties', async () => {
+    const { coverage } = await propertyTest(counter, {
+      seed: 1,
+      events: { INC: fc.constant({}), NOOP: fc.constant({}) },
+      sut: { ...laggingSut('one-read'), agreement: { within: 2 } },
+      temporal: [
+        {
+          type: 'respond',
+          id: 'catches-up',
+          trigger: ({ snapshot, observation }) =>
+            observation !== snapshot.context.count,
+          response: ({ snapshot, observation }) =>
+            observation === snapshot.context.count
+        }
+      ]
+    });
+    expect(coverage.temporal.counts['catches-up'].failed).toBe(0);
+    expect(coverage.temporal.counts['catches-up'].inconclusive).toBe(0);
   });
 
   it('fails a SUT that never converges', async () => {

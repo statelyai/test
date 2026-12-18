@@ -24,8 +24,9 @@ export interface CheckModelOptions<
   /**
    * The properties to check. They are evaluated on the model alone, so they
    * may read `snapshot`, `previousSnapshot`, `initialSnapshot` and `event`,
-   * but not `observation`, `effects` or `elapsed`, and `step` is the step's
-   * depth on the path being checked.
+   * but not `observation`, `effects` or `elapsed`. A state is checked once,
+   * however it is reached, so `step` is only the depth of the first path
+   * that reached it: keep predicates independent of it.
    */
   readonly temporal: readonly TestTemporal<TSnapshot, TEvent>[];
   /**
@@ -137,40 +138,104 @@ export async function checkModel<TMachine extends AnyStateMachine>(
   ) as [TSnapshot];
   const serialize = (snapshot: TSnapshot): string =>
     (serializeSnapshot as (snapshot: unknown) => string)(snapshot);
-  const eventsFor = (snapshot: TSnapshot): TEvent[] => {
+  const cases = options.cases as
+    | Record<
+        string,
+        | readonly object[]
+        | ((snapshot: TSnapshot) => readonly object[])
+        | undefined
+      >
+    | undefined;
+  // Virtual time: when each node was first reached, and when each scheduled
+  // timer started, so only the timer due first is offered.
+  const nodeTime = new Map<string, number>();
+  const timerStartedAt = new WeakMap<object, number>();
+  const timerDue = new WeakMap<object, number>();
+  const earliestTimers = (
+    snapshot: TSnapshot,
+    now: number,
+    afterEvents: readonly TEvent[]
+  ): TEvent[] => {
+    if (!afterEvents.length) return [];
+    const timers =
+      (
+        snapshot as {
+          timers?: ReadonlyArray<{
+            readonly delay?: unknown;
+            readonly event?: {
+              type?: string;
+              delay?: unknown;
+              stateId?: unknown;
+            };
+          }>;
+        }
+      ).timers ?? [];
+    for (const timer of timers) {
+      if (!timerStartedAt.has(timer)) timerStartedAt.set(timer, now);
+    }
+    const due = afterEvents.map((event) => {
+      const { delay, stateId } = event as unknown as {
+        delay: unknown;
+        stateId: unknown;
+      };
+      const timer = timers.find(
+        ({ event: timerEvent }) =>
+          timerEvent?.type === 'xstate.after' &&
+          timerEvent.delay === delay &&
+          timerEvent.stateId === stateId
+      );
+      const milliseconds =
+        typeof timer?.delay === 'number'
+          ? timer.delay
+          : typeof delay === 'number'
+            ? delay
+            : Infinity;
+      return (timer ? timerStartedAt.get(timer)! : now) + milliseconds;
+    });
+    const earliest = Math.min(...due);
+    return afterEvents.filter((event, index) => {
+      if (due[index] !== earliest) return false;
+      timerDue.set(event as object, earliest);
+      return true;
+    });
+  };
+  const eventsFor = (snapshot: TSnapshot, now: number): TEvent[] => {
     const own = getAllOwnEvents(snapshot as never) as TEvent[];
-    const cases = options.cases as
-      | Record<
-          string,
-          | readonly object[]
-          | ((snapshot: TSnapshot) => readonly object[])
-          | undefined
-        >
-      | undefined;
-    if (!cases) return own;
     const events: TEvent[] = [];
+    const afterEvents: TEvent[] = [];
     const expanded = new Set<string>();
-    for (const event of own) {
-      const configured = cases[event.type];
-      if (!configured) {
-        events.push(event);
-        continue;
-      }
-      if (expanded.has(event.type)) continue;
-      expanded.add(event.type);
+    const expand = (type: string) => {
+      if (expanded.has(type)) return;
+      expanded.add(type);
+      const configured = cases![type]!;
       const payloads =
         typeof configured === 'function' ? configured(snapshot) : configured;
       for (const payload of payloads) {
-        events.push({ ...payload, type: event.type } as TEvent);
+        events.push({ ...payload, type } as TEvent);
+      }
+    };
+    for (const event of own) {
+      if (event.type === 'xstate.after') {
+        afterEvents.push(event);
+      } else if (cases?.[event.type]) {
+        expand(event.type);
+      } else {
+        events.push(event);
       }
     }
-    return events;
+    // Case keys that only a wildcard handler accepts are not among the
+    // machine's own events; unhandled ones are dropped by the caller.
+    for (const type of Object.keys(cases ?? {})) {
+      if (cases![type]) expand(type);
+    }
+    return [...events, ...earliestTimers(snapshot, now, afterEvents)];
   };
   // Breadth-first exploration of the state graph, cut off at `maxStates`.
   const states = new Map<string, TSnapshot>();
   const out = new Map<string, Edge<TSnapshot, TEvent>[]>();
   const initialKey = serialize(initialSnapshot);
   states.set(initialKey, initialSnapshot);
+  nodeTime.set(initialKey, 0);
   const queue = [initialKey];
   let truncated = false;
   // States with an edge cut off by `maxStates`: they can't prove a run stops.
@@ -181,7 +246,8 @@ export async function checkModel<TMachine extends AnyStateMachine>(
     const edges: Edge<TSnapshot, TEvent>[] = [];
     out.set(key, edges);
     if ((snapshot as { status?: string }).status !== 'active') continue;
-    for (const event of eventsFor(snapshot)) {
+    const now = nodeTime.get(key)!;
+    for (const event of eventsFor(snapshot, now)) {
       const result = (transition as any)(machine, snapshot, event) as [
         TSnapshot,
         unknown[]
@@ -196,13 +262,16 @@ export async function checkModel<TMachine extends AnyStateMachine>(
           continue;
         }
         states.set(nextKey, next);
+        nodeTime.set(nextKey, timerDue.get(event as object) ?? now);
         queue.push(nextKey);
       }
       edges.push({
         from: key,
         to: nextKey,
         event,
-        snapshot: states.get(nextKey)!,
+        // The step's own result: two edges into one node can differ in what
+        // the key leaves out, such as a final state's output.
+        snapshot: next,
         previousSnapshot: snapshot,
         environment: ENVIRONMENT_EVENTS.has(event.type)
       });
@@ -281,13 +350,14 @@ export async function checkModel<TMachine extends AnyStateMachine>(
       [start.node, undefined]
     ]);
     const order = [start.node];
+    const depthOf = new Map([[start.node, prefix.length]]);
     const freeEdges = new Map<string, Edge<TSnapshot, TEvent>[]>();
     for (let index = 0; index < order.length; index++) {
       const node = order[index];
       const free: Edge<TSnapshot, TEvent>[] = [];
       for (const edge of out.get(node) ?? []) {
         const step = { node: edge.to, edge };
-        const depth = prefix.length + 1;
+        const depth = depthOf.get(node)! + 1;
         if (await goal(step, depth)) continue;
         if (guard && !(await guard(step, depth))) {
           return {
@@ -298,6 +368,7 @@ export async function checkModel<TMachine extends AnyStateMachine>(
         free.push(edge);
         if (!parent.has(edge.to)) {
           parent.set(edge.to, edge);
+          depthOf.set(edge.to, depth);
           order.push(edge.to);
         }
       }
@@ -328,19 +399,21 @@ export async function checkModel<TMachine extends AnyStateMachine>(
       );
       if (!loopEdges.length) continue;
       if (fair) {
+        // Weak fairness per scheduled timer or invocation instance: the
+        // event's fields (delay and state, or actor and session) identify it.
         const starved = [
           ...new Set(
             (out.get(component[0]) ?? [])
               .filter((edge) => edge.environment)
-              .map((edge) => edge.event.type)
+              .map((edge) => obligationKey(edge.event))
           )
         ].filter(
-          (type) =>
+          (key) =>
             component.every((node) =>
               (out.get(node) ?? []).some(
-                (edge) => edge.environment && edge.event.type === type
+                (edge) => edge.environment && obligationKey(edge.event) === key
               )
-            ) && !loopEdges.some((edge) => edge.event.type === type)
+            ) && !loopEdges.some((edge) => obligationKey(edge.event) === key)
         );
         if (starved.length) continue;
       }
@@ -515,6 +588,10 @@ export async function checkModel<TMachine extends AnyStateMachine>(
     states: keys.length,
     truncated
   };
+}
+
+function obligationKey(event: EventObject): string {
+  return JSON.stringify(event, Object.keys(event).sort());
 }
 
 function describeLasso(
