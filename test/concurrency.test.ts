@@ -670,6 +670,87 @@ describe('roundOrder', () => {
     }
   });
 
+  describe("with 'unsendable' events", () => {
+    // A seat: HOLD takes it, RELEASE frees it. RELEASE is only sendable
+    // while the seat is held.
+    const seatMachine = createMachine({
+      schemas: { events: { HOLD: types<{}>(), RELEASE: types<{}>() } },
+      initial: 'empty',
+      states: {
+        empty: { on: { HOLD: { target: 'held' } } },
+        held: { on: { RELEASE: { target: 'empty' } } }
+      }
+    });
+    const seatEvents = {
+      HOLD: fc.constant({}),
+      RELEASE: { generate: fc.constant({}), offModel: 'unsendable' as const }
+    };
+
+    // Called in send order. The buggy seat loses a RELEASE that arrives in
+    // the same tick as the HOLD that took the seat.
+    function seatSut(options: { losesSameTickRelease: boolean }) {
+      const releasedWhileEmpty: number[] = [];
+      return {
+        releasedWhileEmpty,
+        sut: {
+          create: () => {
+            let held = false;
+            let heldThisTick = false;
+            return {
+              send: (event: { type: 'HOLD' | 'RELEASE' }) => {
+                if (event.type === 'HOLD') {
+                  if (held) return;
+                  held = true;
+                  heldThisTick = true;
+                  queueMicrotask(() => {
+                    heldThisTick = false;
+                  });
+                  return;
+                }
+                if (!held) releasedWhileEmpty.push(1);
+                if (options.losesSameTickRelease && heldThisTick) return;
+                held = false;
+              },
+              read: () => (held ? 'held' : 'empty')
+            };
+          },
+          projectModel: (snapshot: { value: unknown }) => snapshot.value
+        }
+      };
+    }
+
+    it('sends a RELEASE that an earlier HOLD of the round enables', async () => {
+      const { sut } = seatSut({ losesSameTickRelease: true });
+      const failure = await failureOf(
+        propertyTest(seatMachine, {
+          seed: 1,
+          numRuns: 100,
+          concurrency: 2,
+          roundOrder: 'sent',
+          events: seatEvents,
+          sut
+        })
+      );
+      expect(failure.message).toMatch(/Round \[HOLD \| RELEASE\]/);
+    });
+
+    it('never sends a RELEASE that only a later HOLD would enable', async () => {
+      const { sut, releasedWhileEmpty } = seatSut({
+        losesSameTickRelease: false
+      });
+      const result = await propertyTest(seatMachine, {
+        seed: 1,
+        numRuns: 100,
+        concurrency: 2,
+        roundOrder: 'sent',
+        events: seatEvents,
+        sut
+      });
+      expect(result.coverage.sutComparisons).toBeGreaterThan(0);
+      expect(releasedWhileEmpty).toEqual([]);
+    });
+  });
+
   it("rejects values other than 'any' and 'sent'", async () => {
     await expect(
       propertyTest(registerMachine, {

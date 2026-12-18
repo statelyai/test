@@ -2165,7 +2165,16 @@ export class PropertyScenarioRunner<
     );
   }
 
-  private canRunResolved(event: TEvent | undefined, caseId: string): boolean {
+  /**
+   * `deferUnsendable` skips the `'unsendable'` check against the current
+   * snapshot. Send-ordered rounds pass it: an earlier send of the round may
+   * enable the event, so the round's send-order check decides instead.
+   */
+  private canRunResolved(
+    event: TEvent | undefined,
+    caseId: string,
+    deferUnsendable = false
+  ): boolean {
     this.recordEventCase(caseId, 'generated');
     const descriptor = this.eventDescriptors.get(caseId);
     let canRun =
@@ -2173,7 +2182,9 @@ export class PropertyScenarioRunner<
       !!event &&
       this.snapshot.status === 'active' &&
       (descriptor?.when?.({ snapshot: this.snapshot, event }) ?? true);
-    if (
+    if (deferUnsendable && descriptor?.offModel === 'unsendable') {
+      // Checked by `unsendableInSomeOrder` in send order.
+    } else if (
       canRun &&
       (descriptor?.offModel === 'unsendable' ||
         this.offModelRatio !== undefined)
@@ -2284,7 +2295,9 @@ export class PropertyScenarioRunner<
   /**
    * The resolved events of a round that can run now. With `'unsendable'`
    * events, an event is dropped when some order of the round would reach it
-   * while it is off-model, since the SUT could not receive it then.
+   * while it is off-model, since the SUT could not receive it then. With
+   * `roundOrder: 'sent'` only the send order counts, so an earlier send of
+   * the round can enable a later `'unsendable'` event.
    */
   private selectRoundEvents(
     items: readonly PropertyRoundItem[]
@@ -2304,7 +2317,9 @@ export class PropertyScenarioRunner<
         item.generated,
         item.caseId
       );
-      if (this.canRunResolved(event, item.caseId)) {
+      if (
+        this.canRunResolved(event, item.caseId, this.roundOrder === 'sent')
+      ) {
         events.push({ event: event!, caseId: item.caseId });
       }
     }
@@ -2319,7 +2334,15 @@ export class PropertyScenarioRunner<
   private unsendableInSomeOrder(
     events: readonly { event: TEvent; caseId: string }[]
   ): number | undefined {
-    if (events.length < 2 && !this.alternatives.length) return undefined;
+    if (
+      events.length < 2 &&
+      !this.alternatives.length &&
+      // Send-ordered rounds defer the `'unsendable'` check to here, so even
+      // a lone event is checked.
+      this.roundOrder !== 'sent'
+    ) {
+      return undefined;
+    }
     let unsafe: number | undefined;
     const starts = this.possibleStates();
     for (const order of this.roundOrders(events.length)) {
