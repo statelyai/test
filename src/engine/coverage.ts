@@ -180,6 +180,11 @@ export interface TestExplorationBounds {
    * in a later step than the one that started them.
    */
   readonly pendingActorSteps: number;
+  /**
+   * Steps the runner added after the generated ones to discharge pending
+   * temporal obligations (see `drain`).
+   */
+  readonly drainSteps: number;
 }
 
 /**
@@ -366,6 +371,7 @@ export interface MutableTestCoverage {
   transitionIds: WeakMap<AnyTransitionDefinition, string>;
   maximumObservedSequenceLength: number;
   pendingActorSteps: number;
+  drainSteps: number;
 }
 
 interface StaticGraph {
@@ -787,7 +793,8 @@ export function createTestCoverage(logic: unknown): MutableTestCoverage {
     shrinkRuns: 0,
     transitionIds: new WeakMap(),
     maximumObservedSequenceLength: 0,
-    pendingActorSteps: 0
+    pendingActorSteps: 0,
+    drainSteps: 0
   };
   const machine = logic as Partial<AnyStateMachine>;
   if (!machine.root) {
@@ -1179,7 +1186,8 @@ export function finalizeTestCoverage(
     truncated: false,
     truncationReasons: [],
     stoppedBecause: 'budget',
-    pendingActorSteps: coverage.pendingActorSteps
+    pendingActorSteps: coverage.pendingActorSteps,
+    drainSteps: coverage.drainSteps
   }
 ): TestCoverage {
   // Shrink attempts record no labels, so the share is taken over the attempted

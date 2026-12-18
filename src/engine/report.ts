@@ -298,6 +298,11 @@ function explorationLines(exploration: TestExplorationBounds): string[] {
       ? [
           `pending actors: ${exploration.pendingActorSteps} step(s) settled with actor work in flight`
         ]
+      : []),
+    ...(exploration.drainSteps
+      ? [
+          `drain: ${exploration.drainSteps} step(s) added after generated input to discharge temporal obligations`
+        ]
       : [])
   ];
   for (const frontier of exploration.frontiers) {

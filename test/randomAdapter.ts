@@ -157,7 +157,7 @@ class RandomAdapter implements TestAdapter<RandomGeneratorKind> {
           }
           await step.run(runner);
         }
-        runner.finish();
+        await runner.finish();
       } catch (cause) {
         error = cause;
       } finally {

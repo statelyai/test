@@ -317,6 +317,13 @@ class FastCheckAdapter implements TestAdapter<FastCheckGeneratorKind> {
 
   public constructor(private readonly options: FastCheckAdapterOptions) {}
 
+  public sample(generator: unknown, seed: number): unknown {
+    return fc.sample(generator as fc.Arbitrary<unknown>, {
+      seed,
+      numRuns: 1
+    })[0];
+  }
+
   public async run<
     TSnapshot extends Snapshot<unknown>,
     TEvent extends EventObject
@@ -473,7 +480,7 @@ class FastCheckAdapter implements TestAdapter<FastCheckGeneratorKind> {
               generated
             );
           }
-          runner.finish();
+          await runner.finish();
         } finally {
           await runner.dispose();
         }

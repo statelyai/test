@@ -51,6 +51,14 @@ export class PropertyOutcomeRegistry {
     }
   }
 
+  /** Sources with a stub still waiting for an outcome, sorted. */
+  public waitingSources(): string[] {
+    return [...this.waiting]
+      .filter(([, waiters]) => waiters.length > 0)
+      .map(([src]) => src)
+      .sort();
+  }
+
   /** Pre-loads recorded outcomes so a replay never calls a real service. */
   public seed(records: readonly TestOutcomeRecord[]): void {
     for (const record of records) {

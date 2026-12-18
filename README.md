@@ -2142,7 +2142,8 @@ Each run:
    (`runner.canRunCommand(true)`, then `advance(ms)`, `checkpoint(label)`, or
    `stop()`), or an outcome (`runner.canRunOutcome()`, then
    `outcome(src, outcome)`).
-3. `runner.finish()`.
+3. `await runner.finish()`. It drains pending temporal obligations, so it can
+   run more steps and throw.
 4. `await runner.dispose()`, always.
 
 To support `receive()`, call `runner.start('live')`. Call

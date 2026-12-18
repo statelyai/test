@@ -609,7 +609,7 @@ function createPathAdapter<
               );
             }
           }
-          runner.finish();
+          await runner.finish();
         } catch (cause) {
           pathError = cause;
         } finally {
