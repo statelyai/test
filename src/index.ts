@@ -17,6 +17,7 @@ export {
   TestCampaignError,
   assertTestCoverage,
   checkLinearizable,
+  checkModel,
   describeTestSuite,
   formatTestCoverage,
   formatTestCoverageHTML,
@@ -31,6 +32,10 @@ export {
   serializeTestTrace,
   testCoverageToJSON,
   type AnyTestEventDescriptor,
+  type CheckModelCounterexample,
+  type CheckModelOptions,
+  type CheckModelResult,
+  type CheckModelViolation,
   type DescribeTestSuiteOptions,
   type FormatTestCoverageHTMLOptions,
   type FormatTestCoverageJUnitOptions,
@@ -79,7 +84,9 @@ export {
   type TestSutContext,
   type TestSutSendContext,
   type TestSutSession,
+  type TestMonitorEvent,
   type TestTemporal,
+  type TestTemporalBound,
   type TestTrace
 } from './engine/index.ts';
 

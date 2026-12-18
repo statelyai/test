@@ -151,7 +151,12 @@ describe('drain', () => {
       seed: 1,
       numRuns: 20,
       mode: 'executed',
-      events: { FAIL: fc.constant({}) },
+      events: {
+        FAIL: {
+          generate: fc.constant({}),
+          when: ({ snapshot }) => snapshot.matches('idle')
+        }
+      },
       temporal: [
         {
           type: 'respond',
@@ -237,7 +242,12 @@ describe('time bounds', () => {
       seed: 1,
       numRuns: 20,
       mode: 'executed',
-      events: { SAVE: fc.constant({}) },
+      events: {
+        SAVE: {
+          generate: fc.constant({}),
+          when: ({ snapshot }) => snapshot.matches('idle')
+        }
+      },
       temporal: [clears(5000)]
     });
     expect(coverage.temporal.counts['toast-clears'].failed).toBe(0);
@@ -249,7 +259,12 @@ describe('time bounds', () => {
         seed: 1,
         numRuns: 20,
         mode: 'executed',
-        events: { SAVE: fc.constant({}) },
+        events: {
+          SAVE: {
+            generate: fc.constant({}),
+            when: ({ snapshot }) => snapshot.matches('idle')
+          }
+        },
         temporal: [clears(1000)]
       })
     );
@@ -266,7 +281,12 @@ describe('time bounds', () => {
       seed: 1,
       numRuns: 5,
       maxCommands: 3,
-      events: { SAVE: fc.constant({}) },
+      events: {
+        SAVE: {
+          generate: fc.constant({}),
+          when: ({ snapshot }) => snapshot.matches('idle')
+        }
+      },
       commands: { advance: fc.constant(250) },
       invariant: ({ elapsed }) => {
         seen.push(elapsed);
@@ -282,7 +302,12 @@ describe('time bounds', () => {
       numRuns: 5,
       maxCommands: 2,
       mode: 'executed',
-      events: { SAVE: fc.constant({}) },
+      events: {
+        SAVE: {
+          generate: fc.constant({}),
+          when: ({ snapshot }) => snapshot.matches('idle')
+        }
+      },
       temporal: [clears(60_000)]
     });
     expect(coverage.temporal.warnings).toEqual([]);

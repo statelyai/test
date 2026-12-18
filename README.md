@@ -552,7 +552,7 @@ stable step:
 | Oracle | Option | Fails when |
 | --- | --- | --- |
 | Invariant | `invariant` | The function throws. |
-| Temporal property | `temporal` | An `always`, `never`, `eventually`, `until`, or `respond` property is violated. |
+| Temporal property | `temporal` | An `always`, `never`, `eventually`, `until`, `respond`, or `monitor` property is violated, or is stuck when the run ends. |
 | SUT comparison | `sut.projectModel` with `session.read` | The SUT's observation differs from the model's projection. |
 | State assertions | `states`, `session.states`, `meta.test` | An assertion for a matching state throws. |
 | SUT check | `session.check` | The function throws, such as the page oracles of `@statelyai/test/playwright`. |
@@ -1199,6 +1199,202 @@ temporal: 1 satisfied, 0 failed, 0 inconclusive
 The longest sequence is `maxCommands` for `propertyTest()`, plus the longest
 frontier prefix, and the longest path for `testPaths()`.
 
+### Finish a run before deciding
+
+A random run can end in the middle of something: right after `CHECKOUT`,
+with the payment still in flight. Deciding `respond` or `eventually` there
+would blame the system for a run that was cut short. So when a run ends with
+a property still waiting, the runner drains it first. In executed mode it
+keeps stepping with environment steps only, never new input:
+
+1. A stub from `outcomes` that is still waiting receives an outcome, drawn
+   from its generator with a fixed seed.
+2. Otherwise the simulated clock advances to the next due delay.
+3. Under an eventual [`sut.agreement`](#sut), a quiet model gets a
+   `checkpoint('drain')` step that settles and reads the SUT again.
+
+It stops when nothing is waiting, when the system is quiet (nothing left but
+new input), or after `drain.maxSteps` steps (default 10). Then each open
+property is decided: still waiting on a quiet system is **stuck** and fails,
+and still waiting when the drain ran out is **inconclusive**. Pure-mode
+models have no clock or actors of their own, so they are quiet at once.
+
+With draining, `payment-settles` from the previous section needs no
+`within`:
+
+```ts
+await propertyTest(cartMachine, {
+  events,
+  mode: 'executed',
+  outcomes: { pay },
+  temporal: [
+    {
+      type: 'respond',
+      id: 'payment-settles',
+      trigger: ({ snapshot }) => snapshot.matches('paying'),
+      response: ({ snapshot }) => !snapshot.matches('paying')
+    }
+  ]
+});
+```
+
+Drain steps are part of the trace and the fixture, marked `drain`, and
+`coverage.exploration.drainSteps` counts them:
+
+```
+3. drain outcome pay {"ok":true,"output":{}} -> {"value":"done",...}
+```
+
+An unbounded `eventually` that only new input can satisfy, such as
+"eventually checks out", fails as stuck on the empty run. The summary says
+so and suggests `sometimes` or `reachable`, which say "some run gets there".
+Pass `drain: false` to decide at the last generated step instead.
+
+### Bound a property in time
+
+`within` takes `{ ms }` as well as steps. In executed mode the bound is on the
+simulated clock, so it is deterministic:
+
+```ts
+await propertyTest(toastMachine, {
+  mode: 'executed',
+  events: { SAVE: fc.constant({}) },
+  temporal: [
+    {
+      type: 'respond',
+      id: 'toast-clears',
+      within: { ms: 5000 },
+      trigger: ({ snapshot }) => snapshot.matches('toast'),
+      response: ({ snapshot }) => !snapshot.matches('toast')
+    }
+  ]
+});
+```
+
+A step bound counts generated steps, including events the model ignores, so
+it measures the generator as much as the system. Prefer `{ ms }` for
+deadlines.
+
+### Check properties of the SUT
+
+Temporal predicates receive `observation`, the SUT's `read()` after
+`projectSut`, so a property can cover what the model leaves out:
+
+```ts
+await propertyTest(formMachine, {
+  events,
+  sut: formSut,
+  temporal: [
+    {
+      type: 'never',
+      id: 'no-double-spinner',
+      // `observation` is `unknown`: it is whatever `read()` returns.
+      predicate: ({ observation }) =>
+        (observation as { spinners: number }).spinners > 1
+    }
+  ]
+});
+```
+
+For a SUT that catches up with the model asynchronously, set
+`sut.agreement`. Each observation may then match the model's projection
+from any of the last `within` steps, and the run must end with the SUT
+caught up:
+
+```ts
+await propertyTest(counterMachine, {
+  events,
+  sut: { ...replicatedCounterSut, agreement: { within: 2 } }
+});
+```
+
+### Write a property as a monitor machine
+
+For a property the six built-in types can't say, such as "never shipped
+before paid" or "A, then B, then C", write a small machine that watches the
+run. It receives a `test.step` event on every stable step. A state tagged
+`'violation'` fails the run at once. A state tagged `'hot'` means the
+monitor is waiting for something: ending the run there fails it as stuck.
+
+```ts
+const paidBeforeShipped = createMachine({
+  id: 'paidBeforeShipped',
+  schemas: { events: { 'test.step': types<{ snapshot: OrderSnapshot }>() } },
+  initial: 'unpaid',
+  states: {
+    unpaid: {
+      on: {
+        'test.step': ({ event }) =>
+          event.snapshot.matches('shipped')
+            ? { target: 'violated' }
+            : event.snapshot.matches('paid')
+              ? { target: 'paid' }
+              : undefined
+      }
+    },
+    paid: {},
+    violated: { tags: ['violation'] }
+  }
+});
+
+await propertyTest(orderMachine, {
+  events,
+  temporal: [
+    { type: 'monitor', id: 'paid-before-shipped', machine: paidBeforeShipped }
+  ]
+});
+```
+
+### Prove properties on the model
+
+A property that reads only the model (`snapshot`, `previousSnapshot`,
+`initialSnapshot`, `event`) is a property of the model. `checkModel()`
+decides it on the model's state graph instead of sampling runs, before any
+SUT is involved:
+
+```ts
+import { checkModel } from '@statelyai/test';
+
+const result = await checkModel(cartMachine, {
+  temporal: [
+    {
+      type: 'respond',
+      id: 'payment-settles',
+      trigger: ({ snapshot }) => snapshot.matches('paying'),
+      response: ({ snapshot }) => !snapshot.matches('paying')
+    },
+    {
+      type: 'eventually',
+      id: 'checks-out',
+      predicate: ({ snapshot }) => snapshot.matches('done')
+    }
+  ]
+});
+
+result.holds; // ['payment-settles']
+result.violations[0].message;
+// 'eventually "checks-out" can wait forever: from the initial state,
+//  nothing but new input could satisfy it'
+```
+
+`always` and `never` come back with the shortest path to a violating step,
+and `sometimes` fails when no reachable step satisfies it. Unbounded
+`eventually`, `until` and `respond` are liveness properties: a violation is
+a lasso, a `prefix` of events to a place where the run can stop (`idle`) or
+a `cycle` it can repeat forever without satisfying the property.
+
+By default, invoke results and delays are weakly fair (`fairness:
+'environment'`): one that stays possible eventually happens, while input is
+never assumed. With `fairness: 'none'`, a pending result may never arrive.
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `temporal` | required | The properties. Bounded (`within`) and `monitor` properties are listed in `result.skipped`. |
+| `cases` | none | Payloads per event type, as in `xstate/graph`. |
+| `input` | none | Machine input. |
+| `maxStates` | `10000` | The most states to explore. A larger graph sets `result.truncated`. |
+| `fairness` | `'environment'` | `'environment'` or `'none'`. |
+
 ### Gate CI on coverage
 
 `assertTestCoverage()` throws when a dimension's ratio of
@@ -1745,6 +1941,7 @@ Replay, reporting, suites, and linearizability:
 | `assertTestCoverage(coverage, thresholds)` | Throws when coverage is below thresholds. |
 | `replayTestSuite`, `replayTestSuiteFixture`, `describeTestSuite`, `testSuiteToJSON`, `parseTestSuite` | Offline suites. |
 | `checkLinearizable(history, model, options?)` | Linearizability check. |
+| `checkModel(machine, options)` | Checks temporal properties on the model's state graph. Also available from `@statelyai/test/paths`. See [Prove properties on the model](#prove-properties-on-the-model). |
 | `runParallelPropertyCommands(machine, options)` | Concurrent branches checked for linearizability. |
 
 Subpath entrypoints:
@@ -1780,11 +1977,14 @@ Subpath entrypoints:
 | `target` | none | `(context) => number`, recorded on every stable step for targeted search. |
 | `collect` | none | `(trace, { passed, runIndex })`, called after every run. |
 | `expectLabels` | none | `{ [label]: { min?, minCount? } }`. Fails the campaign when a label is too rare. |
+| `drain` | `{ maxSteps: 10 }` | How a run ends while a temporal property or a lagging SUT is still waiting. See [Finish a run before deciding](#finish-a-run-before-deciding). `false` decides at the last generated step. |
 
 The `invariant`, `temporal`, and `target` functions receive a
 `TestInvariantContext`: `snapshot`, `previousSnapshot`, `initialSnapshot`,
-`event`, `effects` (the actions the step produced), `step`, and `label()`,
-`classify()`, and `target()`.
+`event`, `effects` (the actions the step produced), `step`, `elapsed` (the
+milliseconds advanced on the run's clock), `observation` (the SUT's `read()`
+after `projectSut`, read only for runs with temporal properties), and
+`label()`, `classify()`, and `target()`.
 
 ### `testPaths()` options
 
@@ -1956,6 +2156,7 @@ runner sends that event. Configure payload generation in the runner's
 | `projectModel(snapshot)` | Projects the model snapshot to compare with `read()`. |
 | `projectSut(observed)` | Normalizes the value from `read()`. Defaults to identity. |
 | `equivalent(model, observed)` | Compares the projections. Defaults to structural deep equality. |
+| `agreement` | `'every-step'` (the default) fails on the first step where the projections differ. `{ within }` lets the SUT lag: each observation may match the model's projection from any of the last `within` steps (or `{ ms }`), and the run must end, after draining, with the two equal. |
 | `accepted(result, event)` | Says whether the SUT accepted the event, from `send()`'s result. Must be `true` for on-model events and `false` for off-model ones. A throwing send for an off-model event counts as `false`; for an on-model event it fails with `SUT send failed`. |
 | `complete({ passed, failure })` | Called once when the campaign ends, after every session was disposed. `failure` is the error the campaign throws. |
 
@@ -1988,14 +2189,30 @@ checked on every stable step:
 | --- | --- | --- |
 | `always` | `predicate` | `predicate` is false on some step. |
 | `never` | `predicate` | `predicate` is true on some step. |
-| `eventually` | `predicate`, `within?` | `predicate` is not true within `within` steps, or before the run ends. |
-| `until` | `hold`, `until`, `within?` | `hold` stops holding before `until` holds, or `until` does not hold within `within` steps or before the run ends. |
-| `respond` | `trigger`, `response`, `within?` | A step on which `trigger` holds is not followed by a step on which `response` holds within `within` steps, or before the run ends. The response may hold on the trigger step. |
+| `eventually` | `predicate`, `within?` | `predicate` is not true within `within`, or before the run ends. |
+| `until` | `hold`, `until`, `within?` | `hold` stops holding before `until` holds, or `until` does not hold within `within`, or before the run ends. |
+| `respond` | `trigger`, `response`, `within?` | A step on which `trigger` holds is not followed by a step on which `response` holds within `within`, or before the run ends. The response may hold on the trigger step. |
+| `monitor` | `machine` | The monitor machine enters a state tagged `'violation'`, or ends the run in a state tagged `'hot'`. It receives a `TestMonitorEvent` (`type: 'test.step'`, plus `snapshot`, `previousSnapshot`, `event`, `effects`, `step`, `elapsed` and `observation`) on every stable step. |
 | `sometimes` | `predicate` | `predicate` holds on no step of any run. Checked when the campaign ends. |
 
-With `within`, a run that ends before `within` steps is **inconclusive**, not
-failed. An id that is inconclusive in every run and satisfied in none is
-listed in `coverage.temporal.inconclusive`.
+`within` is a number of stable steps, `{ steps }`, or `{ ms }` on the run's
+clock: the simulated clock in executed mode, the sum of `advance` commands in
+pure mode. A step bound counts every step, including generated events the
+model ignores. A time bound is checked when the response arrives, so a
+response that lands late inside one long `advance` still fails.
+
+When a run ends, each open property gets one of four verdicts, after the
+run [drains](#finish-a-run-before-deciding):
+
+| Verdict | When | Counted as |
+| --- | --- | --- |
+| satisfied | The property held. | `satisfied` |
+| violated | A step broke it. | `failed` |
+| stuck | The run went quiet (nothing left to deliver but new input) while the property was still waiting, and no step bound remains. The failure's summary says `stuck`, and `fixture.temporalFailure.verdict` is `'stuck'`. | `failed` |
+| inconclusive | The drain ran out before the run went quiet, or a step bound has not elapsed. | `inconclusive` |
+
+An id that is inconclusive in every run and satisfied in none is listed in
+`coverage.temporal.inconclusive`.
 
 ### Coverage
 

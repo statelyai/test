@@ -29,6 +29,7 @@ import {
   TestCampaignError,
   assertTestCoverage,
   checkLinearizable,
+  checkModel,
   createSut,
   eventsFromSchemas,
   formatTestCoverage,
@@ -1272,6 +1273,154 @@ describe('README: How-to guides (oracles, failures, and Vitest)', () => {
     });
     expect(formatTestCoverage(vacuous.coverage)).toContain(
       '  warning: eventually "checks-out" has within 20, but the longest sequence is 10 steps, so it can never fail'
+    );
+  });
+
+  it('Finish a run before deciding', async () => {
+    const sku = fc.constantFrom('apple', 'pear');
+    const whileShopping = ({
+      snapshot
+    }: {
+      snapshot: SnapshotFrom<typeof payingCartMachine>;
+    }) => snapshot.matches('shopping');
+    const { coverage } = await propertyTest(payingCartMachine, {
+      seed: 1,
+      events: {
+        ADD: { generate: fc.record({ sku }), when: whileShopping },
+        CHECKOUT: { generate: fc.constant({}), when: whileShopping }
+      },
+      mode: 'executed',
+      outcomes: { pay: fc.constant({ ok: true as const, output: {} }) },
+      temporal: [
+        {
+          type: 'respond',
+          id: 'payment-settles',
+          trigger: ({ snapshot }) => snapshot.matches('paying'),
+          response: ({ snapshot }) => !snapshot.matches('paying')
+        }
+      ]
+    });
+    expect(coverage.temporal.counts['payment-settles'].failed).toBe(0);
+    expect(coverage.exploration.drainSteps).toBeGreaterThan(0);
+
+    let stuck!: ModelTestFailureError;
+    try {
+      await propertyTest(payingCartMachine, {
+        seed: 1,
+        events: { ADD: fc.record({ sku }) },
+        temporal: [
+          {
+            type: 'eventually',
+            id: 'checks-out',
+            predicate: ({ snapshot }) => snapshot.matches('done')
+          }
+        ]
+      });
+    } catch (caught) {
+      stuck = caught as ModelTestFailureError;
+    }
+    expect(stuck.summary).toContain('stuck');
+    expect(stuck.summary).toContain('`sometimes` or `reachable`');
+  });
+
+  it('Bound a property in time', async () => {
+    const toastMachine = createMachine({
+      id: 'toast',
+      schemas: { events: { SAVE: types<{}>() } },
+      initial: 'idle',
+      states: {
+        idle: { on: { SAVE: { target: 'toast' } } },
+        toast: { after: { 3000: { target: 'idle' } } }
+      }
+    });
+    const { coverage } = await propertyTest(toastMachine, {
+      seed: 1,
+      mode: 'executed',
+      events: { SAVE: fc.constant({}) },
+      temporal: [
+        {
+          type: 'respond',
+          id: 'toast-clears',
+          within: { ms: 5000 },
+          trigger: ({ snapshot }) => snapshot.matches('toast'),
+          response: ({ snapshot }) => !snapshot.matches('toast')
+        }
+      ]
+    });
+    expect(coverage.temporal.counts['toast-clears'].failed).toBe(0);
+  });
+
+  it('Write a property as a monitor machine', async () => {
+    const orderMachine = createMachine({
+      id: 'order',
+      schemas: { events: { PAY: types<{}>(), SHIP: types<{}>() } },
+      initial: 'new',
+      states: {
+        new: { on: { PAY: { target: 'paid' } } },
+        paid: { on: { SHIP: { target: 'shipped' } } },
+        shipped: {}
+      }
+    });
+    const paidBeforeShipped = createMachine({
+      id: 'paidBeforeShipped',
+      schemas: {
+        events: {
+          'test.step': types<{
+            snapshot: SnapshotFrom<typeof orderMachine>;
+          }>()
+        }
+      },
+      initial: 'unpaid',
+      states: {
+        unpaid: {
+          on: {
+            'test.step': ({ event }) =>
+              event.snapshot.matches('shipped')
+                ? { target: 'violated' }
+                : event.snapshot.matches('paid')
+                  ? { target: 'paid' }
+                  : undefined
+          }
+        },
+        paid: {},
+        violated: { tags: ['violation'] }
+      }
+    });
+    const { coverage } = await propertyTest(orderMachine, {
+      seed: 1,
+      events: { PAY: fc.constant({}), SHIP: fc.constant({}) },
+      temporal: [
+        {
+          type: 'monitor',
+          id: 'paid-before-shipped',
+          machine: paidBeforeShipped
+        }
+      ]
+    });
+    expect(coverage.temporal.counts['paid-before-shipped'].failed).toBe(0);
+  });
+
+  it('Prove properties on the model', async () => {
+    const result = await checkModel(payingCartMachine, {
+      cases: { ADD: [{ sku: 'apple' }] },
+      maxStates: 50,
+      temporal: [
+        {
+          type: 'respond',
+          id: 'payment-settles',
+          trigger: ({ snapshot }) => snapshot.matches('paying'),
+          response: ({ snapshot }) => !snapshot.matches('paying')
+        },
+        {
+          type: 'eventually',
+          id: 'checks-out',
+          predicate: ({ snapshot }) => snapshot.matches('done')
+        }
+      ]
+    });
+    expect(result.holds).toEqual(['payment-settles']);
+    expect(result.violations[0].message).toBe(
+      'eventually "checks-out" can wait forever: from the initial state, nothing but new input could satisfy it'
     );
   });
 
