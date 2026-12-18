@@ -2166,14 +2166,14 @@ export class PropertyScenarioRunner<
   }
 
   /**
-   * `deferUnsendable` skips the `'unsendable'` check against the current
+   * `sendableAfter` replaces the `'unsendable'` check against the current
    * snapshot. Send-ordered rounds pass it: an earlier send of the round may
-   * enable the event, so the round's send-order check decides instead.
+   * enable the event, so it is checked after the round's earlier picks.
    */
   private canRunResolved(
     event: TEvent | undefined,
     caseId: string,
-    deferUnsendable = false
+    sendableAfter?: (event: TEvent) => boolean
   ): boolean {
     this.recordEventCase(caseId, 'generated');
     const descriptor = this.eventDescriptors.get(caseId);
@@ -2182,10 +2182,13 @@ export class PropertyScenarioRunner<
       !!event &&
       this.snapshot.status === 'active' &&
       (descriptor?.when?.({ snapshot: this.snapshot, event }) ?? true);
-    if (deferUnsendable && descriptor?.offModel === 'unsendable') {
-      // Its position is checked by `unsendableInSomeOrder` in send order.
-      // If kept, it is sent on-model, so the ratio counts it as on-model.
-      if (canRun && this.offModelRatio !== undefined) {
+    if (sendableAfter && descriptor?.offModel === 'unsendable') {
+      // Checked before the ratio, so a pick that can't be sent neither
+      // advances nor resets the ratio's skip streak. A kept pick is sent
+      // on-model, so the ratio counts it as on-model.
+      if (canRun && !sendableAfter(event!)) {
+        canRun = false;
+      } else if (canRun && this.offModelRatio !== undefined) {
         canRun = this.keepForOffModelRatio(false);
       }
     } else if (
@@ -2322,7 +2325,13 @@ export class PropertyScenarioRunner<
         item.caseId
       );
       if (
-        this.canRunResolved(event, item.caseId, this.roundOrder === 'sent')
+        this.canRunResolved(
+          event,
+          item.caseId,
+          this.roundOrder === 'sent'
+            ? (next) => this.sendableAfter(events, next)
+            : undefined
+        )
       ) {
         events.push({ event: event!, caseId: item.caseId });
       }
@@ -2332,6 +2341,31 @@ export class PropertyScenarioRunner<
       if (unsafe === undefined) return events;
       events.splice(unsafe, 1);
     }
+  }
+
+  /**
+   * Whether `event` is on-model after sending `prefix` in order, from every
+   * state the model could be in.
+   */
+  private sendableAfter(
+    prefix: readonly { event: TEvent; caseId: string }[],
+    event: TEvent
+  ): boolean {
+    for (const start of this.possibleStates()) {
+      let snapshot: TSnapshot | undefined = start;
+      for (const sent of prefix) {
+        snapshot = this.tryTransition(snapshot, sent.event);
+        if (!snapshot) break;
+      }
+      if (
+        snapshot &&
+        isMachineSnapshot(snapshot) &&
+        this.tryTransition(snapshot, event) === snapshot
+      ) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /** The last `'unsendable'` event that some order reaches off-model. */
