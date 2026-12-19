@@ -4,3 +4,4 @@ export * from './eventDescriptors.ts';
 export * from './suite.ts';
 export * from './report.ts';
 export * from './propertyLinearizability.ts';
+export * from './checkModel.ts';

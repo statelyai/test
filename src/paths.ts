@@ -82,6 +82,13 @@ export {
   testCoverageToJSON
 } from './engine/report.ts';
 export type { TestCoverage } from './engine/coverage.ts';
+export {
+  checkModel,
+  type CheckModelCounterexample,
+  type CheckModelOptions,
+  type CheckModelResult,
+  type CheckModelViolation
+} from './engine/checkModel.ts';
 export type { TestGenerator } from './engine/eventDescriptors.ts';
 export {
   createTestModel,

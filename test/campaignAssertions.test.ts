@@ -212,7 +212,7 @@ describe('respond', () => {
     expect(coverage.temporal.counts['closes-within-3'].failed).toBe(0);
   });
 
-  it('fails at the end of the run without within', async () => {
+  it('fails as stuck at the end of the run without within', async () => {
     const failure = (await catchError(() =>
       propertyTest(doorMachine, {
         seed: 1,
@@ -229,9 +229,14 @@ describe('respond', () => {
         ]
       })
     )) as ModelTestFailureError;
+    // Pure mode has nothing to drain: the run is quiet with a trigger open.
     expect(failure.summary).toBe(
-      'Temporal property "closes-eventually" failed'
+      'Temporal property "closes-eventually" failed: stuck, the run went quiet while waiting for a response'
     );
+    expect(failure.fixture?.temporalFailure).toMatchObject({
+      id: 'closes-eventually',
+      verdict: 'stuck'
+    });
     expect(failure.trace.steps.map((step) => step.event.type)).toEqual([
       'OPEN'
     ]);

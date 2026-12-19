@@ -1,5 +1,7 @@
 import type {
   ActorLogic,
+  AnyMachineSnapshot,
+  AnyStateMachine,
   AnyTransitionDefinition,
   EventObject,
   InputFrom,
@@ -8,7 +10,12 @@ import type {
 } from 'xstate';
 import { restoreActor } from 'xstate/persist';
 import { XSTATE_INIT, XSTATE_STOP } from './constants.ts';
-import { createActor, isMachineSnapshot, transition } from 'xstate';
+import {
+  createActor,
+  initialTransition,
+  isMachineSnapshot,
+  transition
+} from 'xstate';
 import { SimulatedClock } from 'xstate';
 import type { InspectionEvent } from 'xstate';
 import {
@@ -40,8 +47,10 @@ import {
 } from './coverage.ts';
 import {
   assertTestWeight,
+  deriveCaseSeed,
   isEventDescriptorObject,
   normalizeEventDescriptors,
+  sampleGenerator,
   type AnyTestEventDescriptor
 } from './eventDescriptors.ts';
 import { getShortestPaths } from 'xstate/graph';
@@ -156,13 +165,31 @@ export type TestCommand<TEvent extends EventObject = EventObject> =
       readonly type: 'advance';
       readonly milliseconds: number;
       readonly deliveredEvents: readonly TEvent[];
+      /**
+       * Set when the runner added the command after the generated ones, to
+       * discharge a pending temporal obligation (see `drain`).
+       */
+      readonly drain?: true;
     }
-  | { readonly type: 'checkpoint'; readonly label?: string }
+  | {
+      readonly type: 'checkpoint';
+      readonly label?: string;
+      /**
+       * Set on the step a drain adds to read a lagging SUT again. It is a
+       * stable step, and the session's `checkpoint()` hook is not called.
+       */
+      readonly drain?: true;
+    }
   | {
       /** Queues the next resolution of a stubbed invoke source. */
       readonly type: 'outcome';
       readonly src: string;
       readonly outcome: TestActorOutcome;
+      /**
+       * Set when the runner added the command after the generated ones, to
+       * discharge a pending temporal obligation (see `drain`).
+       */
+      readonly drain?: true;
     }
   | { readonly type: 'receive' }
   | {
@@ -277,12 +304,53 @@ export interface PortableTestTimelineEntry {
 
 /** @experimental */
 export interface PortableTemporalFailure {
-  readonly type: 'eventually' | 'until' | 'always' | 'never' | 'respond';
+  readonly type:
+    | 'eventually'
+    | 'until'
+    | 'always'
+    | 'never'
+    | 'respond'
+    | 'monitor';
   readonly id: string;
   readonly description?: string;
   /** Only present for bounded (`eventually`/`until`/`respond`) properties. */
-  readonly within?: number;
+  readonly within?: TestTemporalBound;
+  /**
+   * `'violated'`: a step broke the property. `'stuck'`: the run went quiet
+   * (nothing left to deliver but new input) with the property still waiting.
+   * Absent on fixtures recorded before verdicts were added.
+   */
+  readonly verdict?: 'violated' | 'stuck';
   readonly atStep: number;
+}
+
+/**
+ * A bound on a temporal property: a number of stable steps (a bare number is
+ * steps), or milliseconds on the run's clock (the simulated clock in executed
+ * mode, the sum of `advance` commands in pure mode).
+ * @experimental
+ */
+export type TestTemporalBound =
+  | number
+  | { readonly steps: number }
+  | { readonly ms: number };
+
+/** @experimental */
+export function normalizeTemporalBound(
+  bound: TestTemporalBound | undefined
+): { readonly steps?: number; readonly ms?: number } | undefined {
+  if (bound === undefined) return undefined;
+  if (typeof bound === 'number') return { steps: bound };
+  if ('steps' in bound) return { steps: bound.steps };
+  return { ms: bound.ms };
+}
+
+/** Renders a bound the way failure messages and warnings print it. */
+export function formatTemporalBound(bound: TestTemporalBound): string {
+  const normalized = normalizeTemporalBound(bound)!;
+  return normalized.ms !== undefined
+    ? `${normalized.ms}ms`
+    : `${normalized.steps}`;
 }
 
 /** @experimental */
@@ -401,6 +469,13 @@ export interface TestAdapter<
   TKind extends PropertyGeneratorKind = PropertyGeneratorKind
 > {
   readonly kind?: TKind;
+  /**
+   * Draws one value from a generator of this adapter's kind, deterministically
+   * for `seed`. Used for values the runner picks itself, such as the outcome a
+   * drain step delivers. Without it, only `(rng) => value` functions and
+   * `{ sample(rng) }` objects can be sampled.
+   */
+  sample?(generator: unknown, seed: number): unknown;
   run<TSnapshot extends Snapshot<unknown>, TEvent extends EventObject>(
     request: TestAdapterRequest<TSnapshot, TEvent>
   ): Promise<TestAdapterResult>;
@@ -454,6 +529,15 @@ export interface TestSut<
     model: unknown,
     sut: unknown
   ) => boolean | Promise<boolean>;
+  /**
+   * When the SUT's observation must match the model's projection.
+   * `'every-step'` (the default) fails on the first step that differs.
+   * `{ within }` lets the SUT lag: each observation may match the model's
+   * projection from any of the last `within` stable steps (or `{ ms }` on the
+   * run's clock). The run must still end, after draining, with the SUT
+   * matching the model's current projection.
+   */
+  readonly agreement?: 'every-step' | { readonly within: TestTemporalBound };
   /**
    * Called once when the campaign ends, after every session was disposed.
    * `failure` is the error the campaign throws, if any. Use it to publish
@@ -706,6 +790,18 @@ export interface TestInvariantContext<
   readonly event: TEvent | undefined;
   readonly effects: readonly unknown[];
   readonly step: number;
+  /**
+   * Milliseconds elapsed on the run's clock: the simulated clock in executed
+   * mode, the sum of `advance` commands in pure mode.
+   */
+  readonly elapsed: number;
+  /**
+   * The SUT's observation on this step: what `session.read()` returned,
+   * normalized by `sut.projectSut`. `undefined` without a SUT that reads, and
+   * on a step where the runner deferred its comparison (while it awaits an
+   * output from `receive`). Read only for runs with temporal properties.
+   */
+  readonly observation?: unknown;
 }
 
 /** @experimental */
@@ -832,10 +928,11 @@ export type TestTemporal<
       readonly id: string;
       readonly description?: string;
       /**
-       * Fails as soon as this many stable steps elapse without the predicate
-       * holding. When omitted, the predicate must hold before the run ends.
+       * Fails as soon as this many stable steps (or `{ ms }` on the run's
+       * clock) elapse without the predicate holding. When omitted, the
+       * predicate must hold before the run ends.
        */
-      readonly within?: number;
+      readonly within?: TestTemporalBound;
       readonly predicate: TestTemporalPredicate<TSnapshot, TEvent>;
     }
   | {
@@ -843,10 +940,11 @@ export type TestTemporal<
       readonly id: string;
       readonly description?: string;
       /**
-       * Fails as soon as this many stable steps elapse without `until`
-       * holding. When omitted, `until` must hold before the run ends.
+       * Fails as soon as this many stable steps (or `{ ms }` on the run's
+       * clock) elapse without `until` holding. When omitted, `until` must hold
+       * before the run ends.
        */
-      readonly within?: number;
+      readonly within?: TestTemporalBound;
       readonly hold: TestTemporalPredicate<TSnapshot, TEvent>;
       readonly until: TestTemporalPredicate<TSnapshot, TEvent>;
     }
@@ -885,14 +983,45 @@ export type TestTemporal<
       readonly id: string;
       readonly description?: string;
       /**
-       * Fails as soon as this many stable steps elapse after a trigger
-       * without a response. When omitted, the response must hold before the
-       * run ends.
+       * Fails as soon as this many stable steps (or `{ ms }` on the run's
+       * clock) elapse after a trigger without a response. When omitted, the
+       * response must hold before the run ends.
        */
-      readonly within?: number;
+      readonly within?: TestTemporalBound;
       readonly trigger: TestTemporalPredicate<TSnapshot, TEvent>;
       readonly response: TestTemporalPredicate<TSnapshot, TEvent>;
+    }
+  | {
+      /**
+       * A state machine that watches the run. It receives a
+       * {@link TestMonitorEvent} on every stable step, starting with the
+       * initial state. Entering a state tagged `'violation'` fails the run.
+       * Ending the run (after draining) in a state tagged `'hot'` fails it as
+       * stuck: something the monitor waits for never happened.
+       */
+      readonly type: 'monitor';
+      readonly id: string;
+      readonly description?: string;
+      readonly machine: AnyStateMachine;
     };
+
+/**
+ * The event a `monitor` machine receives on every stable step.
+ * @experimental
+ */
+export interface TestMonitorEvent<
+  TSnapshot extends Snapshot<unknown> = Snapshot<unknown>,
+  TEvent extends EventObject = EventObject
+> {
+  readonly type: 'test.step';
+  readonly snapshot: TSnapshot;
+  readonly previousSnapshot: TSnapshot;
+  readonly event: TEvent | undefined;
+  readonly effects: readonly unknown[];
+  readonly step: number;
+  readonly elapsed: number;
+  readonly observation?: unknown;
+}
 
 /** @experimental */
 export interface TestStep<
@@ -1153,6 +1282,10 @@ interface TemporalState<
   satisfied: boolean;
   /** `respond` only: the step of the oldest trigger still awaiting a response. */
   pendingSince?: number;
+  /** `respond` only: the elapsed time of that trigger. */
+  pendingSinceMs?: number;
+  /** `monitor` only: the monitor machine's current snapshot. */
+  monitor?: AnyMachineSnapshot;
 }
 
 /**
@@ -1357,6 +1490,8 @@ class DueTrackingClock extends SimulatedClock {
   private leadNow: number | undefined;
   /** Timer callbacks run so far; a change means a timer fired. */
   public fired = 0;
+  /** The clock's time when the last timer callback ran. */
+  public lastFiredAt: number | undefined;
 
   public override now() {
     return this.leadNow ?? super.now();
@@ -1376,6 +1511,7 @@ class DueTrackingClock extends SimulatedClock {
     const id: unknown = super.setTimeout((...args: any[]) => {
       this.dueTimes.delete(id);
       this.fired++;
+      this.lastFiredAt = this.now();
       fn(...args);
     }, timeout);
     this.dueTimes.set(id, dueAt);
@@ -1678,6 +1814,11 @@ export interface PropertyExecutionConfig {
    * so a replay stubs the same sources, including ones that never resolved.
    */
   readonly stubbedSources?: readonly string[];
+  /**
+   * The outcome a drain delivers to a stub still waiting when the run ends,
+   * by source. A waiting source without one blocks the drain.
+   */
+  readonly drainOutcomes?: ReadonlyMap<string, TestActorOutcome>;
 }
 
 /**
@@ -1713,6 +1854,22 @@ export class PropertyScenarioRunner<
   private derivedInputs: ReadonlySet<string> = new Set();
   private lastObservation: TestObservation | undefined;
   private readonly inconclusiveTemporalIds: string[] = [];
+  /** Milliseconds advanced on the run's clock. */
+  private elapsedMs = 0;
+  /**
+   * During an executed `advance` step: when, on the run's clock, the last
+   * timer fired. Time bounds judge a response by it, not by the step's end.
+   */
+  private settledAtMs: number | undefined;
+  /** Maximum drain steps after the generated ones; `0` disables draining. */
+  private drainMaxSteps = DEFAULT_DRAIN_STEPS;
+  /** Set while the runner adds drain steps. */
+  private draining = false;
+  /** Under eventual `sut.agreement`: when the SUT started to differ. */
+  private disagreeSince: { step: number; ms: number } | undefined;
+  /** Under eventual `sut.agreement`: the model's recent projections. */
+  private recentProjections: { step: number; ms: number; value: unknown }[] =
+    [];
   private generatedCommandCount = 0;
   private readonly labelsSeen = new Set<string>();
   private execution: PropertyExecutionEngine<TSnapshot, TEvent> | undefined;
@@ -1815,6 +1972,12 @@ export class PropertyScenarioRunner<
   }
 
   private runSeed = 0;
+
+  /** Configures end-of-run draining; see `TestOptions.drain`. */
+  public setDrain(drain: false | { readonly maxSteps?: number } | undefined) {
+    this.drainMaxSteps =
+      drain === false ? 0 : (drain?.maxSteps ?? DEFAULT_DRAIN_STEPS);
+  }
 
   /** Sets the seed `sut.create()` and `reference.create()` receive. */
   public setRunSeed(seed: number): void {
@@ -2847,8 +3010,12 @@ export class PropertyScenarioRunner<
         command.offModel
       );
     } else if (command.type === 'advance') {
+      this.elapsedMs += Math.max(0, command.milliseconds);
       if (this.execution) {
-        await this.advanceExecuted(command.milliseconds);
+        await this.advanceExecuted(
+          command.milliseconds,
+          command.drain === true
+        );
         return;
       }
       if (this.receiver) {
@@ -2870,7 +3037,7 @@ export class PropertyScenarioRunner<
           `Property replay fixture contains an \`outcome\` command for "${command.src}" but the replay is running in pure mode: the fixture was recorded in executed mode; pass mode: 'executed'`
         );
       }
-      await this.outcome(command.src, command.outcome);
+      await this.outcome(command.src, command.outcome, command.drain === true);
     } else if (command.type === 'receive') {
       if ('reason' in command) {
         await this.checkReceiveLimit(command.wait !== false);
@@ -2878,14 +3045,18 @@ export class PropertyScenarioRunner<
         await this.receiveOutput(true);
       }
     } else if (command.type === 'checkpoint') {
-      await this.checkpoint(command.label);
+      await this.checkpoint(command.label, command.drain === true);
     } else {
       await this.stop();
     }
   }
 
   /** Queues the next resolution of the stubbed invoke source `src`. */
-  public async outcome(src: string, outcome: TestActorOutcome): Promise<void> {
+  public async outcome(
+    src: string,
+    outcome: TestActorOutcome,
+    drain = false
+  ): Promise<void> {
     this.assertStarted();
     this.recordGeneratedCommand();
     if (!this.execution || !this.executionConfig) {
@@ -2900,7 +3071,9 @@ export class PropertyScenarioRunner<
     const entry: TestRuntimeTimelineEntry<TSnapshot, TEvent> = {
       kind: 'command',
       index: this.timeline.length,
-      command: { type: 'outcome', src, outcome },
+      command: drain
+        ? { type: 'outcome', src, outcome, drain: true }
+        : { type: 'outcome', src, outcome },
       previousSnapshot,
       snapshot: this.snapshot,
       effects: [],
@@ -2918,11 +3091,12 @@ export class PropertyScenarioRunner<
     (entry as { observation?: TestObservation }).observation = observation;
   }
 
-  public async advance(milliseconds: number): Promise<void> {
+  public async advance(milliseconds: number, drain = false): Promise<void> {
     this.assertStarted();
     this.recordGeneratedCommand();
+    this.elapsedMs += Math.max(0, milliseconds);
     if (this.execution) {
-      await this.advanceExecuted(milliseconds);
+      await this.advanceExecuted(milliseconds, drain);
       return;
     }
     if (!this.sutSession?.advance) {
@@ -2987,9 +3161,14 @@ export class PropertyScenarioRunner<
    * Advances the simulated clock the executed actor runs on, then drains
    * whatever the elapsed delays produced.
    */
-  private async advanceExecuted(milliseconds: number): Promise<void> {
+  private async advanceExecuted(
+    milliseconds: number,
+    drain = false
+  ): Promise<void> {
     const previousSnapshot = this.snapshot;
     const execution = this.execution!;
+    const clockStart = execution.clock.now();
+    const firedBefore = execution.clock.fired;
     // A SUT that owns a clock (fake timers or a deterministic simulation
     // runtime) moves with the model in segments that end at each model due
     // time, and at every millisecond while a model actor has work in flight
@@ -3055,7 +3234,9 @@ export class PropertyScenarioRunner<
     const entry: TestRuntimeTimelineEntry<TSnapshot, TEvent> = {
       kind: 'command',
       index: this.timeline.length,
-      command: { type: 'advance', milliseconds, deliveredEvents: [] },
+      command: drain
+        ? { type: 'advance', milliseconds, deliveredEvents: [], drain: true }
+        : { type: 'advance', milliseconds, deliveredEvents: [] },
       previousSnapshot,
       snapshot: this.snapshot,
       effects: [],
@@ -3071,28 +3252,53 @@ export class PropertyScenarioRunner<
         this.stableStep
       );
     }
-    const observation = await this.checkStable(
-      undefined,
-      previousSnapshot,
-      this.snapshot,
-      []
-    );
-    (entry as { observation?: TestObservation }).observation = observation;
+    // The state the step ends in was produced by the last timer that fired,
+    // which can be well before the end of a long advance.
+    this.settledAtMs =
+      execution.clock.fired !== firedBefore &&
+      execution.clock.lastFiredAt !== undefined
+        ? this.elapsedMs -
+          milliseconds +
+          (execution.clock.lastFiredAt - clockStart)
+        : undefined;
+    try {
+      const observation = await this.checkStable(
+        undefined,
+        previousSnapshot,
+        this.snapshot,
+        []
+      );
+      (entry as { observation?: TestObservation }).observation = observation;
+    } finally {
+      this.settledAtMs = undefined;
+    }
   }
 
-  public async checkpoint(label?: string): Promise<void> {
+  public async checkpoint(label?: string, drain = false): Promise<void> {
     this.assertStarted();
     this.recordGeneratedCommand();
     const entry: TestRuntimeTimelineEntry<TSnapshot, TEvent> = {
       kind: 'command',
       index: this.timeline.length,
-      command: { type: 'checkpoint', label },
+      command: drain
+        ? { type: 'checkpoint', label, drain: true }
+        : { type: 'checkpoint', label },
       previousSnapshot: this.snapshot,
       snapshot: this.snapshot,
       effects: [],
       transitionIds: []
     };
     this.timeline.push(entry);
+    if (drain) {
+      const observation = await this.checkStable(
+        undefined,
+        this.snapshot,
+        this.snapshot,
+        []
+      );
+      (entry as { observation?: TestObservation }).observation = observation;
+      return;
+    }
     await this.sutSession?.checkpoint?.(label);
     this.coverage.checkpoints++;
     const observation = await this.compareObservations();
@@ -3159,10 +3365,18 @@ export class PropertyScenarioRunner<
     (entry as { observation?: TestObservation }).observation = observation;
   }
 
-  public finish(): void {
+  /**
+   * Ends the run: drains pending obligations (see `TestOptions.drain`), then
+   * decides every temporal property the run left open.
+   */
+  public async finish(): Promise<void> {
     this.assertStarted();
     if (this.finished) {
       return;
+    }
+    const quiescent = await this.drainObligations();
+    if (this.disagreeSince !== undefined) {
+      this.failDisagreement(quiescent ? 'quiet' : 'end');
     }
     for (const state of this.temporal) {
       if (state.satisfied) {
@@ -3179,27 +3393,121 @@ export class PropertyScenarioRunner<
         recordPropertyTemporal(this.coverage, definition.id, 'satisfied');
         continue;
       }
-      if (
-        definition.type !== 'eventually' &&
-        definition.type !== 'until' &&
-        definition.type !== 'respond'
-      ) {
-        // `always`/`never` are checked on every stable step; reaching the end
-        // of the run without a failure means the property held.
+      if (definition.type === 'monitor' && !this.isMonitorHot(state)) {
         recordPropertyTemporal(this.coverage, definition.id, 'satisfied');
         continue;
       }
-      if (definition.within !== undefined) {
-        // The run ended before the bound elapsed, so the property is
-        // inconclusive rather than violated.
+      if (definition.type === 'always' || definition.type === 'never') {
+        // Checked on every stable step; reaching the end of the run without a
+        // failure means the property held.
+        recordPropertyTemporal(this.coverage, definition.id, 'satisfied');
+        continue;
+      }
+      const bound =
+        definition.type === 'monitor'
+          ? undefined
+          : normalizeTemporalBound(definition.within);
+      if (!quiescent || bound?.steps !== undefined) {
+        // Either the drain ran out before the system went quiet, or new input
+        // could still count toward a step bound: the run decides nothing.
         recordPropertyTemporal(this.coverage, definition.id, 'inconclusive');
         this.inconclusiveTemporalIds.push(definition.id);
         continue;
       }
-      this.failTemporal(definition);
+      this.failTemporal(definition, 'stuck');
     }
     // Only a run that survived every end-of-run temporal check has passed.
     this.finished = true;
+  }
+
+  /** Whether a temporal property or a lagging SUT is still waiting. */
+  private hasPendingObligations(): boolean {
+    if (this.disagreeSince !== undefined) return true;
+    return this.temporal.some((state) => {
+      if (state.satisfied) return false;
+      switch (state.definition.type) {
+        case 'eventually':
+        case 'until':
+          return true;
+        case 'respond':
+          return state.pendingSince !== undefined;
+        case 'monitor':
+          return this.isMonitorHot(state);
+        default:
+          return false;
+      }
+    });
+  }
+
+  /**
+   * Runs environment steps (a pending stub's outcome, then the next due
+   * delay) while an obligation is pending, never new input. Returns whether
+   * the system went quiet: nothing left to deliver but new input.
+   */
+  private async drainObligations(): Promise<boolean> {
+    for (let drained = 0; ; drained++) {
+      if (!this.hasPendingObligations()) return true;
+      const next = this.nextEnvironmentStep();
+      if (next === 'quiet') return true;
+      if (next === 'blocked' || drained >= this.drainMaxSteps) return false;
+      this.draining = true;
+      try {
+        this.coverage.drainSteps++;
+        await next();
+      } finally {
+        this.draining = false;
+      }
+    }
+  }
+
+  private nextEnvironmentStep(): 'quiet' | 'blocked' | (() => Promise<void>) {
+    const next = this.nextModelEnvironmentStep();
+    if (
+      next === 'quiet' &&
+      this.disagreeSince !== undefined &&
+      this.sutSession?.read
+    ) {
+      // The model is quiet but the SUT still lags: settle and read it again,
+      // as a stable step that temporal properties see.
+      return () => this.checkpoint('drain', true);
+    }
+    return next;
+  }
+
+  private nextModelEnvironmentStep():
+    | 'quiet'
+    | 'blocked'
+    | (() => Promise<void>) {
+    const execution = this.execution;
+    if (!execution) {
+      // A pure-mode model has no clock or actors of its own.
+      return 'quiet';
+    }
+    if ((this.snapshot as { status?: string }).status !== 'active') {
+      return 'quiet';
+    }
+    const registry = this.executionConfig!.registry;
+    for (const src of registry.waitingSources()) {
+      const outcome = this.executionConfig!.drainOutcomes?.get(src);
+      if (outcome) {
+        return () => this.outcome(src, outcome, true);
+      }
+    }
+    // A due delay runs before giving up on pending work: it may be the
+    // timeout that ends the wait.
+    const due = execution.clock.nextDueIn();
+    if (due !== undefined) {
+      return () => this.advance(due, true);
+    }
+    if (
+      registry.waitingSources().length ||
+      execution.getPendingActors().length
+    ) {
+      // A stub with no outcome to deliver, or real asynchronous work that
+      // outlived the step's settling: the drain cannot move it.
+      return 'blocked';
+    }
+    return 'quiet';
   }
 
   /** Bounded temporal properties that the run ended before deciding. */
@@ -3522,6 +3830,10 @@ export class PropertyScenarioRunner<
     }
     // The branch is settled; record the step before later checks can fail.
     this.flushPendingCoverage();
+    const temporalObservation = await this.readTemporalObservation(
+      observation,
+      compare
+    );
     await this.checkStateAssertions(snapshot, step);
     if (this.sutSession?.check) {
       try {
@@ -3544,6 +3856,8 @@ export class PropertyScenarioRunner<
           event,
           effects,
           step,
+          elapsed: this.elapsedMs,
+          observation: temporalObservation,
           label: this.label,
           classify: this.classify,
           target: this.target
@@ -3565,6 +3879,8 @@ export class PropertyScenarioRunner<
           event,
           effects,
           step,
+          elapsed: this.elapsedMs,
+          observation: temporalObservation,
           label: this.label,
           classify: this.classify,
           target: this.target
@@ -3578,6 +3894,8 @@ export class PropertyScenarioRunner<
       event,
       effects,
       step,
+      elapsed: this.elapsedMs,
+      observation: temporalObservation,
       label: this.label,
       classify: this.classify,
       target: this.target
@@ -3667,21 +3985,40 @@ export class PropertyScenarioRunner<
         }
         continue;
       }
+      if (definition.type === 'monitor') {
+        this.stepMonitor(state, definition, context);
+        continue;
+      }
       if (definition.type === 'respond') {
         let responded: boolean | undefined;
         const response = async () =>
           (responded ??= await definition.response(context));
         if (state.pendingSince !== undefined) {
           if (await response()) {
+            // A time bound is judged when the response shows up: time can
+            // pass inside one step, so a response can arrive late.
+            if (
+              lateForTimeBound(
+                definition.within,
+                (this.settledAtMs ?? context.elapsed) - state.pendingSinceMs!
+              )
+            ) {
+              this.failTemporal(definition);
+            }
             state.pendingSince = undefined;
+            state.pendingSinceMs = undefined;
           }
         } else if ((await definition.trigger(context)) && !(await response())) {
           state.pendingSince = context.step;
+          state.pendingSinceMs = context.elapsed;
         }
         if (
           state.pendingSince !== undefined &&
-          definition.within !== undefined &&
-          context.step - state.pendingSince >= definition.within
+          boundElapsed(
+            definition.within,
+            context.step - state.pendingSince,
+            context.elapsed - state.pendingSinceMs!
+          )
         ) {
           this.failTemporal(definition);
         }
@@ -3694,41 +4031,133 @@ export class PropertyScenarioRunner<
       } else if (!(await definition.hold(context))) {
         this.failTemporal(definition);
       }
+      if (
+        state.satisfied &&
+        lateForTimeBound(definition.within, this.settledAtMs ?? context.elapsed)
+      ) {
+        this.failTemporal(definition);
+      }
       if (state.satisfied) {
         recordPropertyTemporal(this.coverage, definition.id, 'satisfied');
       }
       if (
         !state.satisfied &&
-        definition.within !== undefined &&
-        context.step >= definition.within
+        boundElapsed(definition.within, context.step, context.elapsed)
       ) {
         this.failTemporal(definition);
       }
     }
   }
 
+  private stepMonitor(
+    state: TemporalState<TSnapshot, TEvent>,
+    definition: Extract<TestTemporal<TSnapshot, TEvent>, { type: 'monitor' }>,
+    context: TestInvariantContext<TSnapshot, TEvent>
+  ): void {
+    const machine = definition.machine;
+    const monitorEvent: TestMonitorEvent<TSnapshot, TEvent> = {
+      type: 'test.step',
+      snapshot: context.snapshot,
+      previousSnapshot: context.previousSnapshot,
+      event: context.event,
+      effects: context.effects,
+      step: context.step,
+      elapsed: context.elapsed,
+      observation: context.observation
+    };
+    let next: AnyMachineSnapshot;
+    try {
+      state.monitor ??= initialTransition(machine)[0] as AnyMachineSnapshot;
+      next = transition(
+        machine,
+        state.monitor as never,
+        monitorEvent as never
+      )[0] as AnyMachineSnapshot;
+    } catch (cause) {
+      this.fail(
+        `Temporal monitor "${definition.id}" threw`,
+        cause,
+        Math.max(0, this.stableStep - 1)
+      );
+    }
+    state.monitor = next;
+    if (next.status === 'error') {
+      this.fail(
+        `Temporal monitor "${definition.id}" threw`,
+        (next as { error?: unknown }).error,
+        Math.max(0, this.stableStep - 1)
+      );
+    }
+    if (next.hasTag('violation')) {
+      this.failTemporal(definition);
+    }
+  }
+
+  private isMonitorHot(state: TemporalState<TSnapshot, TEvent>): boolean {
+    return (
+      state.definition.type === 'monitor' && !!state.monitor?.hasTag('hot')
+    );
+  }
+
+  /**
+   * The SUT's observation for temporal predicates: the compared value when
+   * the step compared one, otherwise a fresh `read()` when the run has
+   * temporal properties to give it to.
+   */
+  private async readTemporalObservation(
+    observation: TestObservation | undefined,
+    compared: boolean
+  ): Promise<unknown> {
+    if (observation?.sut) return observation.sut.observed;
+    if (!compared || !this.temporal.length || !this.sutSession?.read) {
+      return undefined;
+    }
+    if (
+      this.receiver &&
+      (this.expectsSutOutput() || (await this.receiver.isReady()))
+    ) {
+      return undefined;
+    }
+    const raw = await this.sutSession.read();
+    return this.sut?.projectSut ? this.sut.projectSut(raw) : raw;
+  }
+
   private failTemporal(
-    definition: Exclude<TestTemporal<TSnapshot, TEvent>, { type: 'sometimes' }>
+    definition: Exclude<TestTemporal<TSnapshot, TEvent>, { type: 'sometimes' }>,
+    verdict: 'violated' | 'stuck' = 'violated'
   ): never {
     recordPropertyTemporal(this.coverage, definition.id, 'failed');
+    const within =
+      definition.type === 'eventually' ||
+      definition.type === 'until' ||
+      definition.type === 'respond'
+        ? definition.within
+        : undefined;
     const failure: PortableTemporalFailure = {
       type: definition.type,
       id: definition.id,
       description: definition.description,
-      within:
-        definition.type === 'eventually' ||
-        definition.type === 'until' ||
-        definition.type === 'respond'
-          ? definition.within
-          : undefined,
-      atStep: this.stableStep - 1
+      within,
+      verdict,
+      atStep: Math.max(0, this.stableStep - 1)
     };
-    this.fail(
-      `Temporal property "${definition.id}" failed`,
-      failure,
-      failure.atStep,
-      failure
-    );
+    let summary = `Temporal property "${definition.id}" failed`;
+    if (verdict === 'stuck') {
+      const waitingFor =
+        definition.type === 'respond'
+          ? 'a response'
+          : definition.type === 'until'
+            ? '`until` to hold'
+            : definition.type === 'monitor'
+              ? 'the monitor to leave its hot state'
+              : 'the predicate to hold';
+      summary += `: stuck, the run went quiet while waiting for ${waitingFor}`;
+      if (definition.type === 'eventually' && within === undefined) {
+        summary +=
+          '. If only new input can make it hold, use `sometimes` or `reachable`';
+      }
+    }
+    this.fail(summary, failure, failure.atStep, failure);
   }
 
   private async compareObservations(observed?: {
@@ -3798,6 +4227,61 @@ export class PropertyScenarioRunner<
         return this.compareObservations(observed);
       }
     }
+    const agreement = comparableSut?.agreement;
+    if (
+      referenceMatches &&
+      !sutMatches &&
+      agreement !== undefined &&
+      agreement !== 'every-step'
+    ) {
+      // The SUT may lag the model: its observation may match the model's
+      // projection from any step within the bound. The run must still end
+      // with the two in agreement (see `finish`).
+      const step = Math.max(0, this.stableStep - 1);
+      this.disagreeSince ??= { step, ms: this.elapsedMs };
+      const bound = normalizeTemporalBound(agreement.within)!;
+      const recent = this.recentProjections.filter((entry) =>
+        bound.ms !== undefined
+          ? this.elapsedMs - entry.ms <= bound.ms
+          : step - entry.step <= bound.steps!
+      );
+      let matchesRecent = false;
+      for (const entry of recent) {
+        if (
+          comparableSut!.equivalent
+            ? await comparableSut!.equivalent(entry.value, sut)
+            : defaultEquivalent(entry.value, sut)
+        ) {
+          matchesRecent = true;
+          break;
+        }
+      }
+      this.recentProjections = [
+        ...recent,
+        { step, ms: this.elapsedMs, value: sutModel }
+      ];
+      if (!matchesRecent) {
+        this.lastObservation = observation;
+        this.replaceLastObservation(observation);
+        this.fail(
+          `Property observation diverged: the SUT matched none of the model's states from the last ${formatTemporalBound(agreement.within)}${
+            bound.ms === undefined ? ' steps' : ''
+          }`,
+          { model, sut: observation.sut, referenceMatches, sutMatches },
+          this.stableStep
+        );
+      }
+      return observation;
+    }
+    if (sutMatches) {
+      this.disagreeSince = undefined;
+      if (agreement !== undefined && agreement !== 'every-step') {
+        const step = Math.max(0, this.stableStep - 1);
+        this.recentProjections = [
+          { step, ms: this.elapsedMs, value: sutModel }
+        ];
+      }
+    }
     if (!referenceMatches || !sutMatches) {
       this.lastObservation = observation;
       this.replaceLastObservation(observation);
@@ -3814,6 +4298,23 @@ export class PropertyScenarioRunner<
       );
     }
     return observation;
+  }
+
+  /** Fails a run that ended with the SUT still lagging the model. */
+  private failDisagreement(when: 'quiet' | 'end'): never {
+    const observation = this.lastObservation;
+    this.fail(
+      `Property observation diverged: the SUT still differed from the model when the run ${
+        when === 'quiet' ? 'went quiet' : 'ended'
+      }`,
+      {
+        model: observation?.model,
+        sut: observation?.sut,
+        referenceMatches: true,
+        sutMatches: false
+      },
+      Math.max(0, this.stableStep - 1)
+    );
   }
 
   private replaceLastObservation(observation: TestObservation | undefined) {
@@ -3905,6 +4406,7 @@ export class PropertyScenarioRunner<
   }
 
   private recordGeneratedCommand(): void {
+    if (this.draining) return;
     this.generatedCommandCount++;
     this.coverage.maximumObservedSequenceLength = Math.max(
       this.coverage.maximumObservedSequenceLength,
@@ -4211,6 +4713,15 @@ export interface TestOptions<
   readonly invariant?: TestInvariant<TSnapshot, TEvent>;
   /** Temporal properties checked on every stable step. */
   readonly temporal?: readonly TestTemporal<TSnapshot, TEvent>[];
+  /**
+   * What happens when a run ends while a temporal property (or a lagging SUT
+   * under `sut.agreement`) is still waiting. By default, executed-mode runs
+   * keep going with environment steps only (pending `outcomes`, then the next
+   * due delay on the simulated clock), never new input, for up to `maxSteps`
+   * steps (default 10), until nothing is waiting or the system is quiet.
+   * `false` decides at the last generated step.
+   */
+  readonly drain?: false | { readonly maxSteps?: number };
   /**
    * States that at least one run must enter, as state values (`'a.b'`), state
    * node ids (`'#machine.a'`), or tags. Checked when the campaign ends. Each
@@ -4660,7 +5171,8 @@ function finalizeExploration(
     } satisfies TestExplorationTarget,
     truncated: accumulator.truncationReasons.size > 0,
     truncationReasons: [...accumulator.truncationReasons].sort(),
-    pendingActorSteps: coverage.pendingActorSteps
+    pendingActorSteps: coverage.pendingActorSteps,
+    drainSteps: coverage.drainSteps
   };
 }
 
@@ -4668,6 +5180,68 @@ function finalizeExploration(
  * Warns about bounded temporal properties whose bound exceeds the longest
  * sequence the campaign can produce: they can never fail.
  */
+/** Whether a bound has run out after `steps` stable steps and `ms` elapsed. */
+function boundElapsed(
+  bound: TestTemporalBound | undefined,
+  steps: number,
+  ms: number
+): boolean {
+  const normalized = normalizeTemporalBound(bound);
+  if (!normalized) return false;
+  return normalized.ms !== undefined
+    ? ms > normalized.ms
+    : steps >= normalized.steps!;
+}
+
+/** Whether `ms` overshoots a time bound; step bounds are never late. */
+function lateForTimeBound(
+  bound: TestTemporalBound | undefined,
+  ms: number
+): boolean {
+  const normalized = normalizeTemporalBound(bound);
+  return normalized?.ms !== undefined && ms > normalized.ms;
+}
+
+const DEFAULT_DRAIN_STEPS = 10;
+
+/**
+ * One outcome per stubbed source for drain steps to deliver, drawn from the
+ * configured `outcomes` with a fixed seed so every run drains the same way.
+ * A source whose generator cannot be sampled is left out: a stub of it that
+ * is still waiting blocks the drain.
+ */
+function getDrainOutcomes(
+  outcomes: Readonly<Record<string, unknown>> | undefined,
+  adapter: TestAdapter<any> | undefined
+): ReadonlyMap<string, TestActorOutcome> {
+  const drained = new Map<string, TestActorOutcome>();
+  for (const [src, configured] of Object.entries(outcomes ?? {})) {
+    const generator = isEventDescriptorObject(configured)
+      ? (configured as { generate?: unknown }).generate
+      : configured;
+    if (generator === undefined) continue;
+    const seed = deriveCaseSeed(0, `drain:${src}`);
+    let value: unknown;
+    try {
+      value =
+        typeof generator === 'function' ||
+        typeof (generator as { sample?: unknown }).sample === 'function'
+          ? sampleGenerator(generator, createSeededRng(seed), 1)[0]
+          : adapter?.sample?.(generator, seed);
+    } catch {
+      continue;
+    }
+    if (
+      value &&
+      typeof value === 'object' &&
+      typeof (value as { ok?: unknown }).ok === 'boolean'
+    ) {
+      drained.set(src, value as TestActorOutcome);
+    }
+  }
+  return drained;
+}
+
 function getVacuityWarnings(
   temporal: readonly TestTemporal<any, any>[],
   exploration: TestExplorationBounds
@@ -4687,11 +5261,11 @@ function getVacuityWarnings(
       (definition.type === 'eventually' ||
         definition.type === 'until' ||
         definition.type === 'respond') &&
-      definition.within !== undefined &&
-      definition.within > longest
+      normalizeTemporalBound(definition.within)?.steps !== undefined &&
+      normalizeTemporalBound(definition.within)!.steps! > longest
     ) {
       warnings.push(
-        `${definition.type} "${definition.id}" has within ${definition.within}, but the longest sequence is ${longest} steps, so it can never fail`
+        `${definition.type} "${definition.id}" has within ${formatTemporalBound(definition.within!)}, but the longest sequence is ${longest} steps, so it can never fail`
       );
     }
   }
@@ -4763,6 +5337,7 @@ export async function propertyTest<
     );
   }
   const outcomeRegistry = new PropertyOutcomeRegistry();
+  const drainOutcomes = getDrainOutcomes(options.outcomes, options.adapter);
   const providedActors: Record<string, ActorLogic<any, any, any>> = {
     ...options.actors
   };
@@ -5166,10 +5741,12 @@ export async function propertyTest<
             ? {
                 mode,
                 registry: outcomeRegistry,
-                stubbedSources: Object.keys(options.outcomes ?? {})
+                stubbedSources: Object.keys(options.outcomes ?? {}),
+                drainOutcomes
               }
             : undefined
         );
+        runner.setDrain(options.drain);
         if (options.target) {
           runner.setTargetFunction(options.target);
         }
@@ -5822,7 +6399,7 @@ export async function replayTest<TSource extends ActorLogic<any, any, any>>(
       }
     }
     await runner.checkReplayOutputs();
-    runner.finish();
+    await runner.finish();
     if (options.expect === 'pass') {
       return runner.getTrace();
     }
@@ -6065,14 +6642,14 @@ export function formatTestTrace<
       switch (command.type) {
         case 'advance':
           lines.push(
-            `${step}. timer advance ${command.milliseconds}ms -> ${format(
+            `${step}. ${command.drain ? 'drain ' : ''}timer advance ${command.milliseconds}ms -> ${format(
               entry.snapshot
             )}`
           );
           break;
         case 'outcome':
           lines.push(
-            `${step}. outcome ${command.src} ${stringifyForTrace(
+            `${step}. ${command.drain ? 'drain ' : ''}outcome ${command.src} ${stringifyForTrace(
               command.outcome
             )} -> ${format(entry.snapshot)}`
           );
