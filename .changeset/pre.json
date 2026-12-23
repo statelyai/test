@@ -7,5 +7,10 @@
     "@statelyai/test-example-property-testing-cart": "0.0.0",
     "@statelyai/test-example-property-testing-playwright": "0.0.0"
   },
-  "changesets": []
+  "changesets": [
+    "dst-sut-clock-seed",
+    "ordered-rounds",
+    "statelyai-test-rename",
+    "temporal-drain-monitors"
+  ]
 }
