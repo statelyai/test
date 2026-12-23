@@ -6,6 +6,24 @@ import {
 import type { StatePath } from 'xstate/graph';
 import { XSTATE_INIT } from './constants.ts';
 
+/**
+ * Whether `error` is an XState `ContractViolationError`. The app under test
+ * may build its machines with another copy of `xstate` than this package
+ * uses, so `instanceof` alone can miss it.
+ */
+export function isContractViolationError(
+  error: unknown
+): error is ContractViolationError {
+  return (
+    error instanceof ContractViolationError ||
+    (error instanceof Error &&
+      error.name === 'ContractViolationError' &&
+      'kind' in error &&
+      'assertion' in error &&
+      'machineId' in error)
+  );
+}
+
 export function planEdgePaths<
   TSnapshot extends Snapshot<unknown>,
   TEvent extends EventObject
@@ -77,7 +95,7 @@ export function planEdgePaths<
       } catch (error) {
         if (
           !onContractViolation ||
-          !(error instanceof ContractViolationError)
+          !isContractViolationError(error)
         ) {
           throw error;
         }

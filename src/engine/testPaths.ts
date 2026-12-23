@@ -12,7 +12,7 @@ import {
 import { XSTATE_INIT, XSTATE_STOP } from './constants.ts';
 import { planCoverPaths, type TestCoverOptions } from './coverPaths.ts';
 import { deduplicatePaths } from './deduplicatePaths.ts';
-import { planEdgePaths } from './edgePaths.ts';
+import { isContractViolationError, planEdgePaths } from './edgePaths.ts';
 import {
   deriveCaseSeed,
   isEventDescriptorObject,
@@ -1106,7 +1106,7 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
           options.fromState ??
           initialTransition(testLogic, options.input)[0];
       } catch (error) {
-        if (!(error instanceof ContractViolationError)) {
+        if (!isContractViolationError(error)) {
           throw error;
         }
         throw new TestContractViolationError([{ error, events: [] }]);

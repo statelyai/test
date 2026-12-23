@@ -182,3 +182,36 @@ it('preserves collected contract violations when edge traversal reaches its limi
     TestContractViolationError
   );
 });
+
+it('reports contract violations raised by another copy of xstate', async () => {
+  // The app under test may build its machine with a different `xstate`
+  // than this package uses; its ContractViolationError is another class.
+  class ForeignContractViolationError extends Error {
+    readonly kind = 'ensures';
+    readonly assertion = 'debitsExactAmount';
+    readonly machineId = 'account';
+    constructor() {
+      super('Machine "account" violated ensures "debitsExactAmount".');
+      this.name = 'ContractViolationError';
+    }
+  }
+  const machine = createMachine({
+    schemas: { events: { withdraw: types<{}>() } },
+    on: {
+      withdraw: () => {
+        throw new ForeignContractViolationError();
+      }
+    }
+  });
+
+  await expect(
+    testPaths(machine, { pathGenerator: 'edges' })
+  ).rejects.toMatchObject({
+    violations: [
+      {
+        error: { assertion: 'debitsExactAmount' },
+        events: [{ type: 'withdraw' }]
+      }
+    ]
+  });
+});
