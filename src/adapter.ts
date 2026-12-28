@@ -446,6 +446,8 @@ class FastCheckAdapter implements TestAdapter<FastCheckGeneratorKind> {
       replayPath: this.options.replayPath
     });
     let schedulerReport: FastCheckSchedulerReport | undefined;
+    let running = 0;
+    let timedOut = false;
     const runCommands = async (
       generated: Iterable<
         fc.AsyncCommand<
@@ -458,6 +460,13 @@ class FastCheckAdapter implements TestAdapter<FastCheckGeneratorKind> {
       runSeed: number
     ) => {
       const runner = request.createRunner();
+      // fast-check runs one attempt at a time, and only leaves one running when
+      // it exceeds `timeout`. Every later attempt shrinks that failure.
+      timedOut ||= running > 0;
+      if (timedOut) {
+        runner.setInspector(undefined);
+      }
+      running++;
       // Carried in the counterexample, so `seed`/`path` replay restores it.
       runner.setRunSeed(runSeed);
       const scenario = async () => {
@@ -482,7 +491,11 @@ class FastCheckAdapter implements TestAdapter<FastCheckGeneratorKind> {
           }
           await runner.finish();
         } finally {
-          await runner.dispose();
+          try {
+            await runner.dispose();
+          } finally {
+            running--;
+          }
         }
       };
       if (!scheduler) {

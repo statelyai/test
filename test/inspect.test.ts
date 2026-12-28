@@ -10,7 +10,8 @@ import {
   createSut,
   propertyTest,
   replayTest,
-  testPaths
+  testPaths,
+  type TestAdapter
 } from '../src/index.ts';
 
 const machine = createMachine({
@@ -297,6 +298,181 @@ describe('inspect', () => {
     const overlapping = record();
     await Promise.all([run(overlapping.inspect), run(overlapping.inspect)]);
     expect(actors(overlapping)).toBe(2);
+  });
+
+  it('keeps a model that starts in a final state active', async () => {
+    const { events, inspect } = record();
+    const finished = createMachine({
+      id: 'finished',
+      initial: 'done',
+      states: { done: { type: 'final' } }
+    });
+    await testPaths(finished, { fromEvents: [], inspect });
+    expect(
+      events.map((event) => [
+        event.type,
+        (event as { snapshot: { status: string } }).snapshot.status
+      ])
+    ).toEqual([
+      ['@xstate.actor', 'active'],
+      ['@xstate.transition', 'active']
+    ]);
+  });
+
+  it('keeps the pace of steps left when a run fails', async () => {
+    const times: number[] = [];
+    const { steps, inspect } = record();
+    const loader = createMachine({
+      id: 'loader',
+      initial: 'loading',
+      states: {
+        loading: {
+          invoke: {
+            src: createAsyncLogic({ run: async () => 1 }),
+            onDone: { target: 'ready' }
+          }
+        },
+        ready: {}
+      }
+    });
+    await expect(
+      testPaths(loader, {
+        mode: 'executed',
+        fromEvents: [],
+        sut: {
+          create: () => {
+            throw new Error('no server');
+          }
+        },
+        inspect: {
+          inspector: (event) => {
+            if (event.type === '@xstate.transition') {
+              times.push(performance.now());
+            }
+            inspect(event);
+          },
+          stepDelay: 30
+        }
+      })
+    ).rejects.toThrow('no server');
+    expect(steps().map((step) => step.split(' ')[2])).toEqual([
+      'loading',
+      'ready',
+      'ready'
+    ]);
+    expect(steps().at(-1)).toBe('test.failed -> ready (error)');
+    for (let index = 1; index < times.length; index++) {
+      expect(times[index] - times[index - 1]).toBeGreaterThanOrEqual(25);
+    }
+  });
+
+  it('stops waiting once a throwing inspector is turned off', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let calls = 0;
+    const startedAt = performance.now();
+    await propertyTest(machine, {
+      seed: 1,
+      numRuns: 3,
+      events: { NEXT: fc.constant({}), PAY: fc.constant({}) },
+      inspect: {
+        inspector: () => {
+          calls++;
+          throw new Error('viewer gone');
+        },
+        stepDelay: 1_000
+      }
+    });
+    expect(performance.now() - startedAt).toBeLessThan(1_000);
+    expect(calls).toBe(1);
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+
+  it('marks a run whose cleanup fails as failed and hides shrinking', async () => {
+    const { events, steps, inspect } = record();
+    await expect(
+      propertyTest(machine, {
+        seed: 1,
+        numRuns: 5,
+        events: { NEXT: fc.constant({}), PAY: fc.constant({}) },
+        sut: {
+          create: () => ({
+            send: () => {},
+            dispose: () => {
+              throw new Error('still open');
+            }
+          })
+        },
+        inspect
+      })
+    ).rejects.toThrow('Property scenario disposal failed');
+    expect(steps().at(-1)).toMatch(/^test\.failed -> .* \(error\)$/);
+    expect(events.at(-1)).toMatchObject({
+      event: { message: 'Property scenario disposal failed' }
+    });
+    expect(steps().filter((s) => s.startsWith('xstate.init'))).toHaveLength(1);
+  });
+
+  it('gives runs that overlap in one campaign an actor each', async () => {
+    const { events, inspect } = record();
+    await propertyTest(machine, {
+      events: { NEXT: {}, PAY: {} },
+      inspect: { inspector: inspect, stepDelay: 5 },
+      adapter: {
+        async run(request: Parameters<TestAdapter['run']>[0]) {
+          const run = async () => {
+            const runner = request.createRunner();
+            try {
+              await runner.start();
+              for (const { type, caseId } of request.events) {
+                await runner.run(request.createEvent(type, {}), caseId);
+              }
+              await runner.finish();
+            } finally {
+              await runner.dispose();
+            }
+          };
+          await Promise.all([run(), run()]);
+          return {
+            runs: 2,
+            exploration: {
+              configuredRuns: 2,
+              maximumSequenceLength: 2,
+              engine: 'overlapping',
+              truncated: false
+            }
+          };
+        }
+      }
+    } as never);
+    const byActor = new Map<unknown, string[]>();
+    for (const event of events) {
+      if (event.type !== '@xstate.transition') continue;
+      const types = byActor.get(event.actorRef) ?? [];
+      types.push(event.event.type);
+      byActor.set(event.actorRef, types);
+    }
+    expect([...byActor.values()]).toEqual([
+      ['xstate.init', 'NEXT', 'PAY'],
+      ['xstate.init', 'NEXT', 'PAY']
+    ]);
+  });
+
+  it('hides the runs that shrink a timeout', async () => {
+    const { steps, inspect } = record();
+    let created = 0;
+    await expect(
+      propertyTest(machine, {
+        seed: 1,
+        numRuns: 5,
+        timeout: 60,
+        events: { NEXT: fc.constant({}), PAY: fc.constant({}) },
+        sut: { create: () => (created++, { send: () => {} }) },
+        inspect: { inspector: inspect, stepDelay: 50 }
+      })
+    ).rejects.toThrow(/timeout/i);
+    expect(created).toBeGreaterThan(1);
+    expect(steps().filter((s) => s.startsWith('xstate.init'))).toHaveLength(1);
   });
 
   it('rejects an invalid stepDelay', async () => {

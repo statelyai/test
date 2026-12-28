@@ -3625,11 +3625,6 @@ export class PropertyScenarioRunner<
   public async dispose(): Promise<void> {
     const errors: unknown[] = [];
     this.receiver?.stop();
-    this.inspector?.end({
-      passed: this.finished,
-      snapshot: this.snapshot,
-      failure: this.failure
-    });
     if (this.execution) {
       // The trace is built after disposal, so the observed outcomes outlive
       // the engine.
@@ -3660,8 +3655,17 @@ export class PropertyScenarioRunner<
     }
     this.sutSession = undefined;
     this.referenceSession = undefined;
-    if (errors.length) {
-      throw new AggregateError(errors, 'Property scenario disposal failed');
+    const disposalError = errors.length
+      ? new AggregateError(errors, 'Property scenario disposal failed')
+      : undefined;
+    // A run whose cleanup fails has failed too.
+    await this.inspector?.end({
+      passed: this.finished && !disposalError,
+      snapshot: this.snapshot,
+      failure: this.failure ?? disposalError
+    });
+    if (disposalError) {
+      throw disposalError;
     }
   }
 
@@ -5919,7 +5923,9 @@ export async function propertyTest<
         if (failureSeen) {
           runner.markShrinkRun();
         } else {
-          runner.setInspector(inspector);
+          runner.setInspector(
+            inspector && ModelInspector.from(source, inspector)
+          );
         }
         let enabled: readonly string[] | undefined;
         if (swarmOptions) {
@@ -5937,6 +5943,10 @@ export async function propertyTest<
         ).dispose = async () => {
           try {
             await dispose();
+          } catch (error) {
+            // A failed cleanup fails the run, so the adapter shrinks it.
+            failureSeen = true;
+            throw error;
           } finally {
             recordRun(runner, runIndex, enabled);
           }
