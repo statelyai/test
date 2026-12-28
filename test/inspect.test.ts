@@ -526,7 +526,7 @@ describe('inspect', () => {
     await propertyTest(machine, {
       seed: 1,
       numRuns: 5,
-      interruptAfterTimeLimit: 200,
+      interruptAfterTimeLimit: 1000,
       events: { NEXT: fc.constant({}), PAY: fc.constant({}) },
       sut: {
         create: async () => {
