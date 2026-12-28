@@ -1,0 +1,38 @@
+<!doctype html><html lang="en"><meta charset="utf-8">
+<style>
+*{box-sizing:border-box}body{margin:0;width:760px;height:1080px;overflow:hidden;background:#f4f4f5;color:#18181b;font-family:Inter,-apple-system,system-ui,sans-serif;position:relative;padding:52px 48px}
+h1{font-size:44px;line-height:1.12;letter-spacing:-.022em;margin:0 0 12px;font-weight:700;text-wrap:balance}
+#sub{font-size:25px;line-height:1.35;color:#52525b;margin:0;min-height:68px}
+iframe{display:block;border:1px solid #d4d4d8;border-radius:16px;width:664px;height:432px;background:#fff;margin:26px 0 30px}
+#status{font-size:28px;font-weight:650;margin:0 0 14px;display:flex;justify-content:space-between;font-variant-numeric:tabular-nums}
+#status b{font-weight:650}
+#bar{height:10px;border-radius:5px;background:#d4d4d8;overflow:hidden;margin-bottom:22px}#fill{height:100%;width:0;background:#16a34a;transition:width .45s cubic-bezier(.2,.8,.2,1)}
+#trail{display:flex;flex-wrap:wrap;gap:9px;max-height:170px}
+#trail span{font-size:21px;padding:6px 13px;border-radius:8px;background:#e4e4e7;color:#3f3f46;white-space:nowrap}
+#trail span.now{background:#2563eb;color:#fff}#trail span.bad{background:#b91c1c;color:#fff}
+#diff{display:none;grid-template-columns:1fr 1fr;gap:20px;margin-top:22px;font-size:23px;color:#52525b}#diff.on{display:grid}
+#diff strong{display:block;font-size:42px;line-height:1.2;color:#18181b;font-variant-numeric:tabular-nums}#diff .bad strong{color:#b91c1c}
+#install{display:none;font:24px/1 ui-monospace,Menlo,monospace;background:#18181b;color:#fff;border-radius:10px;padding:22px 24px;margin-top:8px}#install.on{display:block}
+#cursor{position:absolute;left:0;top:0;width:28px;height:28px;margin:-3px 0 0 -5px;transform:translate(600px,640px);z-index:9;filter:drop-shadow(0 1px 2px #0006)}
+.red #fill{background:#b91c1c}
+</style>
+<body><h1></h1><p id="sub"></p><iframe name="app"></iframe><p id="status"><b></b><span></span></p><div id="bar"><div id="fill"></div></div><div id="trail"></div>
+<div id="diff"><div>Model expects<strong id="exp"></strong></div><div class="bad">App shows<strong id="act"></strong></div></div>
+<div id="install">npm install -D @statelyai/test@beta</div>
+<svg id="cursor" viewBox="0 0 24 24"><path d="M4 2l15.5 11.2-6.9 1.1 4 7-3 1.7-4-7L4 21z" fill="#18181b" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg>
+<script>
+const $ = (s) => document.querySelector(s);
+window.stage = {
+  set({ title, sub, status, count, fill, red, hideBar }) {
+    if (title != null) $('h1').textContent = title; if (sub != null) $('#sub').textContent = sub;
+    if (status != null) $('#status b').textContent = status; if (count != null) $('#status span').textContent = count;
+    if (fill != null) $('#fill').style.width = fill * 100 + '%'; if (red != null) document.body.classList.toggle('red', red);
+    if (hideBar != null) $('#bar').style.display = hideBar ? 'none' : '';
+  },
+  trail(items, bad) { $('#trail').innerHTML = ''; items.forEach((t, i) => { const s = document.createElement('span'); s.textContent = t; if (i === items.length - 1) s.className = bad ? 'bad' : 'now'; $('#trail').append(s); }); },
+  diff(exp, act) { $('#diff').className = exp ? 'on' : ''; if (exp) { $('#exp').textContent = exp; $('#act').textContent = act; } },
+  move(x, y, ms) { const c = $('#cursor'); c.style.transition = `transform ${ms}ms cubic-bezier(.3,.7,.2,1)`; c.style.transform = `translate(${x}px,${y}px)`; },
+  install() { $('#install').className = 'on'; },
+  cursor(on) { $('#cursor').style.display = on ? '' : 'none'; }
+};
+</script></body></html>

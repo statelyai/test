@@ -1,0 +1,58 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Checkout</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:22px/1.4 Inter,-apple-system,system-ui,sans-serif;color:#18181b;background:#fff}
+main{padding:34px 38px;height:430px;display:flex;flex-direction:column}
+ol{display:flex;gap:10px;list-style:none;margin:0 0 26px;padding:0}ol li{flex:1;border-top:4px solid #e4e4e7;padding-top:8px;font-size:16px;color:#71717a}
+ol li.on{border-color:#18181b;color:#18181b;font-weight:600}
+h1{font-size:30px;line-height:1.2;margin:0 0 16px;letter-spacing:-.01em}
+.row{display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid #e4e4e7}
+.total{font-weight:650;border:0;font-size:24px}
+.actions{margin-top:auto;display:flex;gap:12px;justify-content:flex-end}
+button{font:inherit;font-weight:550;padding:11px 20px;border-radius:9px;border:1px solid #d4d4d8;background:#fff;color:inherit}
+button.primary{background:#18181b;border-color:#18181b;color:#fff}
+button.link{border:0;padding:0;text-decoration:underline;text-underline-offset:4px;margin-right:auto}
+label{display:block;color:#52525b;font-size:18px;margin-bottom:8px}
+input{font:inherit;width:100%;padding:12px 14px;border:1.5px solid #a1a1aa;border-radius:9px;outline:0}input:focus{border-color:#2563eb}
+p{margin:0 0 14px}.error{color:#b91c1c}
+</style><main id="app"></main>
+<script>
+const bug = new URLSearchParams(location.search).has('bug');
+const app = document.getElementById('app');
+let screen = 'cart', cents = 5000, couponApplied = false;
+const money = (c) => '$' + (c % 100 ? (c / 100).toFixed(2) : c / 100);
+const steps = { cart: 0, empty: 0, shipping: 1, 'address missing': 1, payment: 2, declined: 2, confirmed: 3 };
+const btn = (id, text, cls = '') => `<button id="${id}" class="${cls}">${text}</button>`;
+const views = {
+  cart: () => `<h1>Your cart</h1><div class="row"><span>Pour-over kettle</span><span>$50</span></div>
+    <div class="row total"><span>Total</span><span id="total">${money(cents)}</span></div>
+    <div class="actions">${btn('empty', 'Empty cart', 'link')}${btn('coupon', 'Apply 10% coupon')}${btn('checkout', 'Checkout', 'primary')}</div>`,
+  empty: () => `<h1>Your cart is empty</h1><div class="row total"><span>Total</span><span id="total">$0</span></div><div class="actions">${btn('undo', 'Undo', 'primary')}</div>`,
+  shipping: () => `<h1>Shipping</h1><label for="address">Address</label><input id="address" autocomplete="off"><div class="row total"><span>Total</span><span id="total">${money(cents)}</span></div>
+    <div class="actions">${btn('back', 'Back')}${btn('submit', 'Continue', 'primary')}</div>`,
+  'address missing': () => `<h1>Shipping</h1><p class="error">Enter an address.</p><div class="row total"><span>Total</span><span id="total">${money(cents)}</span></div><div class="actions">${btn('again', 'Try again', 'primary')}</div>`,
+  payment: () => `<h1>Payment</h1><label for="card">Card number</label><input id="card" autocomplete="off"><div class="row total"><span>Total</span><span id="total">${money(cents)}</span></div>
+    <div class="actions">${btn('back', 'Back')}${btn('pay', 'Pay', 'primary')}</div>`,
+  declined: () => `<h1>Payment</h1><p class="error">Card declined.</p><div class="row total"><span>Total</span><span id="total">${money(cents)}</span></div><div class="actions">${btn('again', 'Try again', 'primary')}</div>`,
+  confirmed: () => `<h1>Order confirmed</h1><div class="row total"><span>Total</span><span id="total">${money(cents)}</span></div><div class="actions">${btn('new', 'New order', 'primary')}</div>`
+};
+function go(next) { screen = next; render(); }
+function render() {
+  app.dataset.screen = screen;
+  app.innerHTML = `<ol>${['Cart', 'Shipping', 'Payment', 'Done'].map((s, i) => `<li class="${i === steps[screen] ? 'on' : ''}">${s}</li>`).join('')}</ol>` + views[screen]();
+}
+app.addEventListener('click', ({ target }) => {
+  const id = target.id;
+  if (id === 'coupon' && !couponApplied) { couponApplied = true; cents = cents * 0.9; render(); }
+  if (id === 'empty') go('empty');
+  if (id === 'undo') go('cart');
+  if (id === 'checkout') go('shipping');
+  if (id === 'submit') go(document.getElementById('address').value ? 'payment' : 'address missing');
+  if (id === 'pay') go(document.getElementById('card').value.startsWith('4') ? 'confirmed' : 'declined');
+  if (id === 'again') go(screen === 'declined' ? 'payment' : 'shipping');
+  // The planted bug: backing out of checkout forgets that the coupon was used.
+  if (id === 'back' && bug && screen === 'shipping') couponApplied = false;
+  if (id === 'back') go(screen === 'payment' ? 'shipping' : 'cart');
+  if (id === 'new') { cents = 5000; couponApplied = false; go('cart'); }
+});
+render();
+</script></html>
