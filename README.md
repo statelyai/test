@@ -8,6 +8,8 @@ Your app doesn't need to use XState. Anything a test can drive works: a React co
 
 **[Read the docs](https://stately.ai/docs/packages/test)**
 
+![Playwright runs three generated paths through a checkout app while the Stately editor follows the model](./videos/every-path.gif)
+
 ## Install
 
 ```bash
@@ -92,6 +94,10 @@ You didn't write a test for removing the last item, but it finds the bug and red
      model:    {}
      observed: {"pear":0}
 ```
+
+Here is the same idea in a browser. Random steps find a coupon bug, and the failing run shrinks from nine steps to four:
+
+![A random run finds a coupon bug, which is shrunk from nine steps to four and replayed](./videos/find-bug.gif)
 
 ## What you can do with it
 
