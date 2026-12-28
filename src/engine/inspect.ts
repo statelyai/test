@@ -77,6 +77,10 @@ export class ModelInspector {
   private readonly inspector: TestInspector;
   private readonly stepDelay: number;
   private model: InspectedModel | undefined;
+  /** Whether the step on show still has to be waited for. */
+  private unpaced = false;
+  /** Steps that came while another was on show. */
+  private queue: (() => void)[] = [];
   private failed = false;
 
   /** Replays of saved failures share the campaign's inspector. */
@@ -141,7 +145,11 @@ export class ModelInspector {
     this.step({ type: XSTATE_INIT }, snapshot, microsteps);
   }
 
-  /** Shows the state the model is in after `event`. */
+  /**
+   * Shows the state the model is in after `event`. With a `stepDelay`, a step
+   * that comes before the last one was waited for is shown later, by
+   * {@link pace}, so the runner's own checks are never held up.
+   */
   public step(
     event: { readonly type: string },
     snapshot: Snapshot<unknown>,
@@ -150,6 +158,22 @@ export class ModelInspector {
   ): void {
     const { model } = this;
     if (!model) return;
+    const show = () => this.show(model, event, snapshot, microsteps, effects);
+    if (this.stepDelay > 0 && this.unpaced) {
+      this.queue.push(show);
+    } else {
+      this.unpaced = true;
+      show();
+    }
+  }
+
+  private show(
+    model: InspectedModel,
+    event: { readonly type: string },
+    snapshot: Snapshot<unknown>,
+    microsteps: readonly unknown[],
+    effects: readonly unknown[]
+  ): void {
     // The next run restarts this actor. Viewers reload the chart of an actor
     // that finished and came back, so only a failure ends it.
     if (snapshot.status === 'done' || snapshot.status === 'stopped') {
@@ -173,30 +197,52 @@ export class ModelInspector {
     });
   }
 
-  /** Ends the run, marking the model as failed in the state it reached. */
-  public end(failure?: Error & { readonly summary?: string }): void {
+  /**
+   * Ends the run. A run that did not pass marks the model as failed in
+   * `snapshot`, the state it reached.
+   */
+  public end({
+    passed,
+    snapshot,
+    failure
+  }: {
+    readonly passed: boolean;
+    readonly snapshot: Snapshot<unknown> | undefined;
+    readonly failure?: Error & { readonly summary?: string };
+  }): void {
     const { model } = this;
     if (!model) return;
-    if (failure) {
+    for (const show of this.queue.splice(0)) show();
+    this.unpaced = false;
+    if (!passed) {
       this.step(
-        { type: 'test.failed', message: failure.summary } as never,
         {
-          ...model.snapshot,
+          type: 'test.failed',
+          message: failure?.summary ?? 'The run did not finish'
+        } as never,
+        {
+          ...(snapshot ?? model.snapshot),
           status: 'error',
           error: failure
         } as Snapshot<unknown>
       );
     }
+    this.unpaced = false;
     model.busy = false;
     this.model = undefined;
   }
 
-  /** Waits between steps, on the host's clock. */
+  /** Waits for each step shown since the last call, on the host's clock. */
   public async pace(): Promise<void> {
     if (this.stepDelay > 0) {
-      await new Promise<void>((resolve) => {
-        hostSetTimeout(resolve, this.stepDelay);
-      });
+      while (this.unpaced) {
+        await new Promise<void>((resolve) => {
+          hostSetTimeout(resolve, this.stepDelay);
+        });
+        const show = this.queue.shift();
+        if (show) show();
+        else this.unpaced = false;
+      }
     }
   }
 

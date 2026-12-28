@@ -1,5 +1,10 @@
 import * as fc from 'fast-check';
-import { createMachine, types, type InspectionEvent } from 'xstate';
+import {
+  createAsyncLogic,
+  createMachine,
+  types,
+  type InspectionEvent
+} from 'xstate';
 import {
   ModelTestFailureError,
   createSut,
@@ -146,6 +151,119 @@ describe('inspect', () => {
     await testPaths(light, { mode: 'executed', inspect });
     expect(steps()).toContain('xstate.init -> green (active)');
     expect(steps().at(-1)).toBe('xstate.timer -> red (active)');
+  });
+
+  it('shows what an executed model does on its own, a step at a time', async () => {
+    const times: number[] = [];
+    const { steps, inspect } = record();
+    const loader = createMachine({
+      id: 'loader',
+      initial: 'loading',
+      states: {
+        loading: { after: { 0: { target: 'waiting' } } },
+        waiting: { after: { 100: { target: 'slow' } } },
+        slow: { after: { 100: { target: 'ready' } } },
+        ready: {}
+      }
+    });
+    await propertyTest(loader, {
+      mode: 'executed',
+      seed: 1,
+      numRuns: 1,
+      minCommands: 1,
+      maxCommands: 1,
+      commands: { advance: fc.constant(300) },
+      inspect: {
+        inspector: (event: InspectionEvent) => {
+          if (event.type === '@xstate.transition') {
+            times.push(performance.now());
+          }
+          inspect(event);
+        },
+        stepDelay: 30
+      }
+    } as never);
+    const values = steps().map((step) => step.split(' ')[2]);
+    expect(values).toEqual(['loading', 'waiting', 'slow', 'ready']);
+    for (let index = 1; index < times.length; index++) {
+      expect(times[index] - times[index - 1]).toBeGreaterThanOrEqual(25);
+    }
+  });
+
+  it('shows transitions an executed model takes while starting', async () => {
+    const { steps, inspect } = record();
+    const loader = createMachine({
+      id: 'loader',
+      initial: 'loading',
+      states: {
+        loading: {
+          invoke: {
+            src: createAsyncLogic({ run: async () => 1 }),
+            onDone: { target: 'ready' }
+          }
+        },
+        ready: {}
+      }
+    });
+    await testPaths(loader, { mode: 'executed', fromEvents: [], inspect });
+    expect(steps()[0]).toBe('xstate.init -> loading (active)');
+    expect(steps().at(-1)).toMatch(/^xstate\.done.* -> ready \(active\)$/);
+  });
+
+  it('fails in the settled state when the system under test throws', async () => {
+    const { steps, inspect } = record();
+    const fetcher = createMachine({
+      id: 'fetcher',
+      schemas: { events: { FETCH: types<{}>() } },
+      initial: 'idle',
+      states: {
+        idle: { on: { FETCH: { target: 'loading' } } },
+        loading: {
+          invoke: {
+            src: createAsyncLogic({ run: async () => 1 }),
+            onDone: { target: 'success' }
+          }
+        },
+        success: {}
+      }
+    });
+    await expect(
+      propertyTest(fetcher, {
+        mode: 'executed',
+        seed: 1,
+        numRuns: 5,
+        events: { FETCH: fc.constant({}) },
+        sut: {
+          create: () => ({
+            send: () => {
+              throw new Error('offline');
+            }
+          })
+        },
+        inspect
+      })
+    ).rejects.toBeInstanceOf(ModelTestFailureError);
+    expect(steps()).toContain('FETCH -> loading (active)');
+    expect(steps().at(-1)).toBe('test.failed -> success (error)');
+  });
+
+  it('marks a run whose system under test cannot start as failed', async () => {
+    const { steps, inspect } = record();
+    await expect(
+      testPaths(machine, {
+        fromEvents: [...path],
+        sut: {
+          create: () => {
+            throw new Error('no server');
+          }
+        },
+        inspect
+      })
+    ).rejects.toThrow();
+    expect(steps()).toEqual([
+      'xstate.init -> cart (active)',
+      'test.failed -> cart (error)'
+    ]);
   });
 
   it('does not let a throwing inspector change the result', async () => {

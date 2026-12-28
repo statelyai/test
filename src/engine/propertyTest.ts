@@ -2104,6 +2104,7 @@ export class PropertyScenarioRunner<
     );
     let initialSnapshot = snapshot;
     let initialEffects = effects;
+    let drained: readonly DrainedTransition<TSnapshot>[] = [];
     if (this.executionConfig?.mode === 'executed') {
       // The pure initial transition above is only used to attribute initial
       // transition coverage: the `xstate.init` inspection event
@@ -2124,7 +2125,7 @@ export class PropertyScenarioRunner<
       await this.execution.drain();
       // Initial-transition coverage is already attributed above; the drained
       // entries below cover anything the actor did on its own while starting.
-      this.execution.consume(this.coverage);
+      drained = this.execution.consume(this.coverage);
       initialSnapshot = this.execution.getSnapshot();
       initialEffects = [];
     }
@@ -2133,7 +2134,9 @@ export class PropertyScenarioRunner<
     this.initialEffects = initialEffects;
     this.started = true;
     this.recordSnapshot(initialSnapshot);
-    this.inspector?.start(initialSnapshot, selected);
+    const [first, ...rest] = drained.filter(({ source }) => source === 'root');
+    this.inspector?.start(first?.snapshot ?? initialSnapshot, selected);
+    this.showDrained(rest);
     const context = {
       logic: this.logic,
       input: this.input,
@@ -3177,6 +3180,7 @@ export class PropertyScenarioRunner<
     this.timeline.push(entry);
     this.markPendingActors(entry);
     this.pushActorEntries(previousSnapshot, drained);
+    this.showDrained(drained);
     const observation = await this.checkStable(
       undefined,
       previousSnapshot,
@@ -3340,6 +3344,7 @@ export class PropertyScenarioRunner<
     this.timeline.push(entry);
     this.markPendingActors(entry);
     this.pushActorEntries(previousSnapshot, drained);
+    this.showDrained(drained);
     if (advanceFailed) {
       this.fail(
         `SUT advance failed after ${milliseconds}ms`,
@@ -3452,6 +3457,7 @@ export class PropertyScenarioRunner<
     this.timeline.push(entry);
     this.markPendingActors(entry);
     this.pushActorEntries(previousSnapshot, drained);
+    this.showDrained(drained);
     const observation = await this.checkStable(
       undefined,
       previousSnapshot,
@@ -3619,7 +3625,11 @@ export class PropertyScenarioRunner<
   public async dispose(): Promise<void> {
     const errors: unknown[] = [];
     this.receiver?.stop();
-    this.inspector?.end(this.failure);
+    this.inspector?.end({
+      passed: this.finished,
+      snapshot: this.snapshot,
+      failure: this.failure
+    });
     if (this.execution) {
       // The trace is built after disposal, so the observed outcomes outlive
       // the engine.
@@ -3823,6 +3833,7 @@ export class PropertyScenarioRunner<
     this.snapshot = snapshot;
     // Shown before the SUT gets the event, so both move together.
     this.inspector?.step(event, shown, taken, effects);
+    this.showDrained(drained);
     if (this.referenceSession) {
       await this.referenceSession.transition(event);
     }
@@ -4486,6 +4497,15 @@ export class PropertyScenarioRunner<
    * its own during an executed step: invoked/spawned actor lifecycle events,
    * delayed transitions, and relayed sends.
    */
+  /** Shows what the tested actor did on its own. */
+  private showDrained(drained: readonly DrainedTransition<TSnapshot>[]): void {
+    for (const { source, event, snapshot, microsteps, effects } of drained) {
+      if (source === 'root') {
+        this.inspector?.step(event, snapshot, microsteps, effects);
+      }
+    }
+  }
+
   private pushActorEntries(
     previousSnapshot: TSnapshot,
     drained: readonly DrainedTransition<TSnapshot>[]
@@ -4504,12 +4524,6 @@ export class PropertyScenarioRunner<
         transitionIds: transition.transitionIds
       });
       if (transition.source === 'root') {
-        this.inspector?.step(
-          transition.event,
-          transition.snapshot,
-          transition.microsteps,
-          transition.effects
-        );
         previous = transition.snapshot;
       }
     }
