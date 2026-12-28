@@ -319,8 +319,7 @@ describe('inspect', () => {
     ]);
   });
 
-  it('keeps the pace of steps left when a run fails', async () => {
-    const times: number[] = [];
+  it('shows the steps left without a delay when a run fails', async () => {
     const { steps, inspect } = record();
     const loader = createMachine({
       id: 'loader',
@@ -335,6 +334,7 @@ describe('inspect', () => {
         ready: {}
       }
     });
+    const startedAt = performance.now();
     await expect(
       testPaths(loader, {
         mode: 'executed',
@@ -345,25 +345,39 @@ describe('inspect', () => {
           }
         },
         inspect: {
-          inspector: (event) => {
-            if (event.type === '@xstate.transition') {
-              times.push(performance.now());
-            }
-            inspect(event);
-          },
-          stepDelay: 30
+          inspector: inspect,
+          stepDelay: 1_000
         }
       })
     ).rejects.toThrow('no server');
+    expect(performance.now() - startedAt).toBeLessThan(1_000);
     expect(steps().map((step) => step.split(' ')[2])).toEqual([
       'loading',
       'ready',
       'ready'
     ]);
     expect(steps().at(-1)).toBe('test.failed -> ready (error)');
-    for (let index = 1; index < times.length; index++) {
-      expect(times[index] - times[index - 1]).toBeGreaterThanOrEqual(25);
-    }
+  });
+
+  it('reports a failure found before the timeout, not the timeout', async () => {
+    const { steps, inspect } = record();
+    const failure = await propertyTest(machine, {
+      seed: 1,
+      numRuns: 5,
+      endOnFailure: true,
+      timeout: 500,
+      events: { NEXT: fc.constant({}), PAY: fc.constant({}) },
+      invariant: () => {
+        throw new Error('broken');
+      },
+      inspect: { inspector: inspect, stepDelay: 1_000 }
+    }).catch((error: unknown) => error as ModelTestFailureError);
+    expect(failure).toBeInstanceOf(ModelTestFailureError);
+    expect((failure as ModelTestFailureError).fixture).toBeDefined();
+    expect(steps()).toEqual([
+      'xstate.init -> cart (active)',
+      'test.failed -> cart (error)'
+    ]);
   });
 
   it('stops waiting once a throwing inspector is turned off', async () => {
@@ -458,22 +472,48 @@ describe('inspect', () => {
     ]);
   });
 
-  it('hides the runs that shrink a timeout', async () => {
-    const { steps, inspect } = record();
-    let created = 0;
-    await expect(
-      propertyTest(machine, {
-        seed: 1,
-        numRuns: 5,
-        timeout: 60,
-        events: { NEXT: fc.constant({}), PAY: fc.constant({}) },
-        sut: { create: () => (created++, { send: () => {} }) },
-        inspect: { inspector: inspect, stepDelay: 50 }
-      })
-    ).rejects.toThrow(/timeout/i);
-    expect(created).toBeGreaterThan(1);
-    expect(steps().filter((s) => s.startsWith('xstate.init'))).toHaveLength(1);
-  });
+  it.each([false, true])(
+    'ends a run that times out as failed and hides shrinking (endOnFailure: %s)',
+    async (endOnFailure) => {
+      const { events, steps, inspect } = record();
+      const disposals: Promise<boolean>[] = [];
+      await expect(
+        propertyTest(machine, {
+          seed: 1,
+          numRuns: 5,
+          endOnFailure,
+          timeout: 60,
+          events: { NEXT: fc.constant({}), PAY: fc.constant({}) },
+          sut: {
+            create: () => {
+              let disposed!: (passed: boolean) => void;
+              disposals.push(new Promise((resolve) => (disposed = resolve)));
+              return {
+                send: () => {},
+                dispose: ({ passed }) => disposed(passed)
+              };
+            }
+          },
+          inspect: { inspector: inspect, stepDelay: 50 }
+        })
+      ).rejects.toThrow(/timeout/i);
+      if (endOnFailure) expect(disposals).toHaveLength(1);
+      else expect(disposals.length).toBeGreaterThan(1);
+      const reported = steps();
+      expect(reported.at(-1)).toMatch(/^test\.failed -> .* \(error\)$/);
+      expect(events.at(-1)).toMatchObject({
+        event: { message: 'The run exceeded its time limit' }
+      });
+      expect(
+        reported.filter((s) => s.startsWith('xstate.init'))
+      ).toHaveLength(1);
+
+      // The attempt goes on and passes, which must not be shown.
+      expect(await disposals[0]).toBe(true);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(steps()).toEqual(reported);
+    }
+  );
 
   it('rejects an invalid stepDelay', async () => {
     await expect(

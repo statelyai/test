@@ -446,8 +446,17 @@ class FastCheckAdapter implements TestAdapter<FastCheckGeneratorKind> {
       replayPath: this.options.replayPath
     });
     let schedulerReport: FastCheckSchedulerReport | undefined;
-    let running = 0;
+    let unfinished: PropertyScenarioRunner<TSnapshot, TEvent> | undefined;
     let timedOut = false;
+    // fast-check runs one attempt at a time, and only leaves one running when it
+    // exceeds a time limit. What that attempt still does no longer counts.
+    const failUnfinished = async () => {
+      if (!unfinished) return;
+      timedOut = true;
+      await unfinished.failInspection(
+        new Error('The run exceeded its time limit')
+      );
+    };
     const runCommands = async (
       generated: Iterable<
         fc.AsyncCommand<
@@ -459,14 +468,13 @@ class FastCheckAdapter implements TestAdapter<FastCheckGeneratorKind> {
       scheduler: fc.Scheduler | undefined,
       runSeed: number
     ) => {
+      await failUnfinished();
       const runner = request.createRunner();
-      // fast-check runs one attempt at a time, and only leaves one running when
-      // it exceeds `timeout`. Every later attempt shrinks that failure.
-      timedOut ||= running > 0;
       if (timedOut) {
+        // Every later attempt shrinks the timeout.
         runner.setInspector(undefined);
       }
-      running++;
+      unfinished = runner;
       // Carried in the counterexample, so `seed`/`path` replay restores it.
       runner.setRunSeed(runSeed);
       const scenario = async () => {
@@ -494,7 +502,7 @@ class FastCheckAdapter implements TestAdapter<FastCheckGeneratorKind> {
           try {
             await runner.dispose();
           } finally {
-            running--;
+            if (unfinished === runner) unfinished = undefined;
           }
         }
       };
@@ -566,6 +574,7 @@ class FastCheckAdapter implements TestAdapter<FastCheckGeneratorKind> {
       property as fc.IAsyncProperty<unknown[]>,
       parameters as fc.Parameters<unknown[]>
     );
+    if (result.failed) await failUnfinished();
     // `fc.check` returns the run details instead of reporting them, so the
     // reporters are called here, once per adapter run.
     if (this.options.asyncReporter) {

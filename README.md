@@ -1536,8 +1536,9 @@ inspector?.destroy();
 ```
 
 `stepDelay` waits that many real milliseconds after each step, so you can follow
-along. Raise the test timeout to match. Without a delay, pass
-`inspect: inspector.inspect`.
+along. Raise the test timeout to match. Once a run fails, any steps not shown yet
+appear without waiting, so the failure is reported right away. To show every
+step without a delay, pass `inspect: inspector.inspect`.
 
 The model appears as one actor that restarts for every run, also across calls
 that share an inspector and a machine. A failing run ends

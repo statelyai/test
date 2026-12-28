@@ -2042,6 +2042,13 @@ export class PropertyScenarioRunner<
     this.inspector = inspector;
   }
 
+  /** Shows this run as failed, whatever it still does. */
+  public async failInspection(failure: Error): Promise<void> {
+    const { inspector } = this;
+    this.inspector = undefined;
+    await inspector?.end({ passed: false, snapshot: this.snapshot, failure });
+  }
+
   /** Outcomes observed while the executed run was alive. */
   private executionOutcomes: readonly TestOutcomeRecord[] | undefined;
 

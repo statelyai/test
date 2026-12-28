@@ -20,7 +20,8 @@ export interface TestInspectOptions {
   /**
    * Real milliseconds to wait after each step (and each run's initial state),
    * so a person can follow along. Counts toward the test timeout and
-   * fast-check's time limits. Defaults to `0`.
+   * fast-check's time limits. Once a run fails, its steps left are shown without
+   * waiting. Defaults to `0`.
    */
   readonly stepDelay?: number;
 }
@@ -207,8 +208,9 @@ export class ModelInspector {
   }
 
   /**
-   * Ends the run, once every step was shown at its pace. A run that did not
-   * pass marks the model as failed in `snapshot`, the state it reached.
+   * Ends the run. A run that passed shows every step at its pace first. One that
+   * did not shows the steps left right away, so the failure is not held up, and
+   * marks the model as failed in `snapshot`, the state it reached.
    */
   public async end({
     passed,
@@ -219,11 +221,13 @@ export class ModelInspector {
     readonly snapshot: Snapshot<unknown> | undefined;
     readonly failure?: Error & { readonly summary?: string };
   }): Promise<void> {
+    if (passed) await this.pace();
     const { model } = this;
     if (!model) return;
-    await this.pace();
     if (!passed) {
-      this.step(
+      for (const show of this.queue.splice(0)) show();
+      this.show(
+        model,
         {
           type: 'test.failed',
           message:
@@ -233,7 +237,9 @@ export class ModelInspector {
           ...(snapshot ?? model.snapshot),
           status: 'error',
           error: failure
-        } as Snapshot<unknown>
+        } as Snapshot<unknown>,
+        [],
+        []
       );
     }
     model.busy = false;
