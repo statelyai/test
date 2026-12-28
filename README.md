@@ -1510,6 +1510,43 @@ object. Runs started while fast-check shrinks a counterexample are left out
 of the labels and the event cases; `coverage.exploration.shrinkRuns` counts
 them.
 
+### Watch a test run live
+
+Pass `inspect` to see the model move through its states while the test drives
+the system under test. It is off unless you set it, and takes the same callback
+as the `inspect` option of XState's `createActor()`, such as the one from
+[`@statelyai/sdk`](https://www.npmjs.com/package/@statelyai/sdk):
+
+```ts
+import { createInspector } from '@statelyai/sdk/inspect';
+
+// Only when asked for: WATCH=1 npx vitest run cart.test.ts
+const inspector = process.env.WATCH
+  ? createInspector({ launch: 'browser' })
+  : undefined;
+await inspector?.ready;
+
+await testPaths(cartMachine, {
+  events,
+  sut: cartSut,
+  inspect: inspector && { inspector: inspector.inspect, stepDelay: 500 }
+});
+
+inspector?.destroy();
+```
+
+`stepDelay` waits that many real milliseconds after each step, so you can follow
+along. Raise the test timeout to match. Without a delay, pass
+`inspect: inspector.inspect`.
+
+The model appears as one actor that restarts for every run, also across calls
+that share an inspector and a machine. A failing run ends
+with a `test.failed` event, in the state it failed in. Runs that shrink the
+failure are not shown; to watch the shrunk sequence, pass `inspect` to
+`replayTest()`. Only the model's own steps are shown, not its child actors.
+
+The hosted inspector receives event payloads. Do not send secrets.
+
 ### Replay a failure
 
 A `ModelTestFailureError` carries a `fixture`: a JSON-safe record of the sequence
@@ -1999,6 +2036,7 @@ Subpath entrypoints:
 | `target` | none | `(context) => number`, recorded on every stable step for targeted search. |
 | `collect` | none | `(trace, { passed, runIndex })`, called after every run. |
 | `expectLabels` | none | `{ [label]: { min?, minCount? } }`. Fails the campaign when a label is too rare. |
+| `inspect` | none | Shows the model's steps in a live inspector. An `inspect` callback, or `{ inspector, stepDelay? }`. See [Watch a test run live](#watch-a-test-run-live). |
 | `drain` | `{ maxSteps: 10 }` | How a run ends while a temporal property or a lagging SUT is still waiting. See [Finish a run before deciding](#finish-a-run-before-deciding). `false` decides at the last generated step. |
 
 The `invariant`, `temporal`, and `target` functions receive a

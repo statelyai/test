@@ -65,6 +65,8 @@ export {
   type TestFailureFormatOptions,
   type TestFailureStore,
   type TestFixture,
+  type TestInspector,
+  type TestInspectOptions,
   type TestInvariant,
   type TestInvariantContext,
   type TestMode,
