@@ -10,4 +10,5 @@
 ## PRs
 
 - Add a changeset with `pnpm changeset`: a short description for users, with a code example where useful. The repo is in `beta` pre mode.
-- For every new feature or behavior change, update `README.md`; `test/docsExamples.test.ts` runs its examples.
+- For every new feature or behavior change, update the matching page in `docs/`; `test/docsExamples.test.ts` runs the README and docs examples. Keep `README.md` short: what the package is and one example. Options, API details and guides go in `docs/`.
+- `docs/` is published at https://stately.ai/docs/packages/test. statelyai/docs pins a commit of this repo. List new pages in `docs/meta.json`, and link between pages with relative `.md` paths.

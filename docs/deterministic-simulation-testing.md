@@ -5,7 +5,7 @@ description: Run @statelyai/test against a system under test on fake timers, Eff
 
 A deterministic simulation runtime controls the things that make a test flaky: time, randomness, the order of async tasks, and sometimes the network. When `@statelyai/test` drives a system under test (SUT) on such a runtime, a failing run replays exactly: the same events, the same clock, and the same random draws.
 
-The machine still decides what is correct. The runtime decides what time it is and which task runs next. `@statelyai/test` connects the two through the [`sut` session](https://github.com/statelyai/test#sut).
+The machine still decides what is correct. The runtime decides what time it is and which task runs next. `@statelyai/test` connects the two through the [`sut` session](./reference.md#sut).
 
 ## What each runtime controls
 
@@ -162,7 +162,7 @@ const sut = {
 
 ## fast-check's scheduler
 
-`scheduler: true` gives each run an `fc.scheduler()`, and `withScheduledSut()` routes the session's calls through it. The SUT's own async work is reordered only when it goes through `getCurrentScheduler()`. A failing ordering is recorded in `failure.replay.data.scheduler`. See [Test concurrency](https://github.com/statelyai/test#test-concurrency).
+`scheduler: true` gives each run an `fc.scheduler()`, and `withScheduledSut()` routes the session's calls through it. The SUT's own async work is reordered only when it goes through `getCurrentScheduler()`. A failing ordering is recorded in `failure.replay.data.scheduler`. See [Test concurrency](./concurrency.md).
 
 ## tear
 
@@ -216,6 +216,6 @@ await replayTest(autosaveMachine, failure.fixture, { sut });
 
 ## Next steps
 
-- [Model-based testing](https://stately.ai/docs/model-based-testing)
-- [Delays](https://stately.ai/docs/delays)
-- [The `@statelyai/test` README](https://github.com/statelyai/test#readme)
+- [Services and timers](./services-and-timers.md)
+- [Replay and save failures](./failures.md)
+- [Test concurrency](./concurrency.md)

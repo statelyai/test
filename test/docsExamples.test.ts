@@ -1,7 +1,7 @@
 /**
- * Runs the code examples in `README.md`. Each `it` is
- * named after the README section its snippet comes from, so a failure here
- * points at the section that went stale.
+ * Runs the code examples in `README.md` and `docs/`. Each `it` is named after
+ * the section its snippet comes from, so a failure here points at the section
+ * that went stale.
  */
 import * as Schema from 'effect/Schema';
 import * as fc from 'fast-check';
@@ -136,12 +136,76 @@ function createCartSut({ buggy = false } = {}) {
 
 const cartSut = createCartSut();
 
-/** The dimension lines of a formatted report, as pasted in the README. */
+/** The dimension lines of a formatted report, as pasted in the docs. */
 function dimensionLines(report: string): string[] {
   return report.split('\n').filter((line) => / covered \(/.test(line));
 }
 
-describe('README: Quick start', () => {
+describe('README: Example', () => {
+  it('shrinks the zero-quantity bug to ADD, REMOVE', async () => {
+    class Cart {
+      items: Record<string, number> = {};
+      add(sku: string) {
+        this.items[sku] = (this.items[sku] ?? 0) + 1;
+      }
+      remove(sku: string) {
+        if (this.items[sku]) this.items[sku]--;
+      }
+    }
+    const readmeMachine = createMachine({
+      schemas: {
+        context: types<{ items: Record<string, number> }>(),
+        events: {
+          ADD: types<{ sku: string }>(),
+          REMOVE: types<{ sku: string }>()
+        }
+      },
+      context: { items: {} },
+      on: {
+        ADD: ({ context, event }) => {
+          const quantity = (context.items[event.sku] ?? 0) + 1;
+          return {
+            context: { items: { ...context.items, [event.sku]: quantity } }
+          };
+        },
+        REMOVE: ({ context, event }) => {
+          const { [event.sku]: _removed, ...items } = context.items;
+          return { context: { items } };
+        }
+      }
+    });
+    const sku = fc.constantFrom('apple', 'pear');
+
+    const failure = await propertyTest(readmeMachine, {
+      seed: 1,
+      events: { ADD: fc.record({ sku }), REMOVE: fc.record({ sku }) },
+      sut: {
+        create: () => {
+          const cart = new Cart();
+          return {
+            send: (event) =>
+              event.type === 'ADD'
+                ? cart.add(event.sku)
+                : cart.remove(event.sku),
+            read: () => ({ ...cart.items })
+          };
+        },
+        projectModel: (snapshot) => snapshot.context.items
+      }
+    }).catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(ModelTestFailureError);
+    expect((failure as Error).message).toContain(
+      `1. generator ADD {"sku":"pear"} -> {"value":{},"context":{"items":{"pear":1}}}
+2. generator REMOVE {"sku":"pear"} -> {"value":{},"context":{"items":{}}}
+   sut diverged
+     model:    {}
+     observed: {"pear":0}`
+    );
+  });
+});
+
+describe('docs: Quick start', () => {
   it('Generate random sequences with propertyTest()', async () => {
     const { coverage } = await propertyTest(cartMachine, {
       seed: 1,
@@ -185,7 +249,7 @@ describe('README: Quick start', () => {
       'transitions: 3/3 covered (100.0%), 0 uncovered, 0 unreachable, 0 unknown'
     ]);
 
-    // The README's claim: the default shortest paths never take `REMOVE`.
+    // The quick start's claim: the default shortest paths never take `REMOVE`.
     const shortest = await testPaths(cartMachine, {
       events,
       sut: cartSut,
@@ -198,7 +262,7 @@ describe('README: Quick start', () => {
 
 // ------------------------------------------------------------------- Concepts
 
-describe('README: Concepts', () => {
+describe('docs: Concepts', () => {
   it('Events', async () => {
     const seen: string[] = [];
     await propertyTest(cartMachine, {
@@ -386,7 +450,7 @@ const orderMachine = setup({
   }
 });
 
-describe('README: How-to guides', () => {
+describe('docs: How-to guides', () => {
   it('Derive event generators from schemas', async () => {
     const byValues: number[] = [];
     await propertyTest(counterMachine, {
@@ -899,7 +963,7 @@ describe('README: How-to guides', () => {
 
 // ----------------------------------------------------------------- Migration
 
-describe('README: Migrating from @statelyai/test 0.x and 1.0 beta', () => {
+describe('docs: Migrating from @statelyai/test 0.x and 1.0 beta', () => {
   const signupMachine = createMachine({
     id: 'signup',
     schemas: { events: { SUBMIT: types<{}>() } },
@@ -1030,7 +1094,7 @@ afterAll(() => {
   rmSync(failuresDir, { recursive: true, force: true });
 });
 
-describe('README: Concepts (pick)', () => {
+describe('docs: Concepts (pick)', () => {
   it('Events: pick()', async () => {
     const { coverage } = await propertyTest(cartMachine, {
       seed: 1,
@@ -1050,7 +1114,7 @@ describe('README: Concepts (pick)', () => {
   });
 });
 
-describe('README: Concepts (events)', () => {
+describe('docs: Concepts (events)', () => {
   const checkoutCase = '["event-case","CHECKOUT","default"]';
 
   it('sends events the current state has no transition for', async () => {
@@ -1086,7 +1150,7 @@ describe('README: Concepts (events)', () => {
   });
 });
 
-describe('README: How-to guides (oracles, failures, and Vitest)', () => {
+describe('docs: How-to guides (oracles, failures, and Vitest)', () => {
   it('Test a web page with Playwright: page oracles', async () => {
     const page = new FakePage();
     const sut = createPlaywrightSut(page, {
@@ -1496,7 +1560,7 @@ interface FakeRoute {
   fulfill: (response: { status: number }) => void;
 }
 
-/** A minimal in-memory stand-in for the Playwright `Page` the README drives. */
+/** A minimal in-memory stand-in for the Playwright `Page` the docs drive. */
 class FakeFormPage {
   public gotos = 0;
   public readonly loadStates: string[] = [];

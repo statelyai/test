@@ -12,7 +12,7 @@
     "playwright",
     "vitest"
   ],
-  "homepage": "https://github.com/statelyai/test#readme",
+  "homepage": "https://stately.ai/docs/packages/test",
   "bugs": {
     "url": "https://github.com/statelyai/test/issues"
   },
