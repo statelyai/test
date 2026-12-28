@@ -1542,7 +1542,9 @@ step without a delay, pass `inspect: inspector.inspect`.
 
 The model appears as one actor that restarts for every run, also across calls
 that share an inspector and a machine. A failing run ends
-with a `test.failed` event, in the state it failed in. Runs that shrink the
+with a `test.failed` event, in the state it failed in. So does a run that
+`interruptAfterTimeLimit` cuts off, even when the test passes, and a
+`replayTest()` call that throws `ReplayNotReproducedError`. Runs that shrink the
 failure are not shown; to watch the shrunk sequence, pass `inspect` to
 `replayTest()`. Only the model's own steps are shown, not its child actors.
 

@@ -6050,16 +6050,14 @@ export async function propertyTest<
           states: options.states,
           formatSnapshot: options.formatSnapshot,
           inspect: inspector,
-          actors: options.actors
+          actors: options.actors,
+          // A stored failure that no longer happens is a pass here.
+          expect: 'pass'
         } as never);
+        await failureStore.remove?.(stored, failureKey!);
       } catch (error) {
-        if (error instanceof ReplayNotReproducedError) {
-          // A different legal output leaves the original failure untested.
-          if (!error.output) {
-            await failureStore.remove?.(stored, failureKey!);
-          }
-          continue;
-        }
+        // A different legal output leaves the original failure untested.
+        if (error instanceof ReplayNotReproducedError) continue;
         if (error instanceof ModelTestFailureError) {
           const failure = new ModelTestFailureError(
             `${error.summary} (replayed from ${stored.location ?? 'the failure store'})`,
@@ -6592,6 +6590,11 @@ export async function replayTest<TSource extends ActorLogic<any, any, any>>(
       return runner.getTrace();
     }
     throw new ReplayNotReproducedError(failedAt ?? runner.getStableStep());
+  } catch (error) {
+    if (error instanceof ReplayNotReproducedError) {
+      await runner.failInspection(error);
+    }
+    throw error;
   } finally {
     await runner.dispose();
   }

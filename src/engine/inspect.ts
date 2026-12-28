@@ -142,7 +142,6 @@ export class ModelInspector {
     const created = !model;
     if (!model) {
       model = createInspectedModel(this.logic);
-      models.push(model);
     }
     model.busy = true;
     model.snapshot = snapshot;
@@ -155,6 +154,8 @@ export class ModelInspector {
         src: this.logic,
         snapshot
       });
+      // Only an actor the inspector accepted can be restarted by a later run.
+      if (!this.connection.failed) models.push(model);
     }
     this.step({ type: XSTATE_INIT }, snapshot, microsteps);
   }

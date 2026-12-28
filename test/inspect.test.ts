@@ -7,6 +7,7 @@ import {
 } from 'xstate';
 import {
   ModelTestFailureError,
+  ReplayNotReproducedError,
   createSut,
   propertyTest,
   replayTest,
@@ -514,6 +515,125 @@ describe('inspect', () => {
       expect(steps()).toEqual(reported);
     }
   );
+
+  it('ends a run cut off by interruptAfterTimeLimit when the call passes', async () => {
+    const { events, steps, inspect } = record();
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    let disposed!: () => void;
+    const disposal = new Promise<void>((resolve) => (disposed = resolve));
+    let runs = 0;
+    await propertyTest(machine, {
+      seed: 1,
+      numRuns: 5,
+      interruptAfterTimeLimit: 200,
+      events: { NEXT: fc.constant({}), PAY: fc.constant({}) },
+      sut: {
+        create: async () => {
+          // The first run passes, so the interruption does not fail the call.
+          const blocked = ++runs === 2;
+          if (blocked) await released;
+          return {
+            send: () => {},
+            dispose: () => {
+              if (blocked) disposed();
+            }
+          };
+        }
+      },
+      inspect
+    });
+    expect(runs).toBe(2);
+    const reported = steps();
+    expect(reported.at(-1)).toBe('test.failed -> cart (error)');
+    expect(events.at(-1)).toMatchObject({
+      event: { message: 'The run was interrupted by the time limit' }
+    });
+
+    // The attempt goes on, which must not be shown.
+    release();
+    await disposal;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(steps()).toEqual(reported);
+  });
+
+  it('announces the model again after the inspector threw on it', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { events, inspect } = record();
+    let calls = 0;
+    const flaky = (event: InspectionEvent) => {
+      if (++calls === 1) throw new Error('viewer not ready');
+      inspect(event);
+    };
+    const run = () =>
+      testPaths(machine, {
+        pathGenerator: 'edges',
+        events: { NEXT: fc.constant({}), PAY: fc.constant({}) },
+        inspect: flaky
+      });
+    await run();
+    // Off for the rest of the call that it threw in.
+    expect(calls).toBe(1);
+    await run();
+    await run();
+    warn.mockRestore();
+    expect(events[0].type).toBe('@xstate.actor');
+    expect(events.filter((e) => e.type === '@xstate.actor')).toHaveLength(1);
+    expect(new Set(events.map((e) => e.actorRef)).size).toBe(1);
+  });
+
+  it('ends a replay that does not reproduce its failure as failed', async () => {
+    const options = {
+      seed: 1,
+      numRuns: 20,
+      events: { NEXT: fc.constant({}), PAY: fc.constant({}) }
+    };
+    const { fixture } = await propertyTest(machine, {
+      ...options,
+      invariant: ({ snapshot }) => {
+        if (snapshot.value === 'payment') throw new Error('no payment');
+      }
+    }).then(
+      () => expect.unreachable(),
+      (error: unknown) => error as ModelTestFailureError
+    );
+
+    const replay = record();
+    await expect(
+      replayTest(machine, fixture!, { inspect: replay.inspect })
+    ).rejects.toBeInstanceOf(ReplayNotReproducedError);
+    expect(replay.steps()).toEqual([
+      'xstate.init -> cart (active)',
+      'NEXT -> payment (active)',
+      'test.failed -> payment (error)'
+    ]);
+    expect(replay.events.at(-1)).toMatchObject({
+      event: {
+        message: expect.stringContaining(
+          'did not reproduce the recorded failure'
+        )
+      }
+    });
+
+    // `propertyTest()` passes when a stored failure no longer happens.
+    const stored = record();
+    const remove = vi.fn();
+    await propertyTest(machine, {
+      ...options,
+      failures: {
+        replay: 'only',
+        load: () => [{ fixture: fixture! }],
+        onFailure: () => {},
+        remove
+      },
+      inspect: stored.inspect
+    });
+    expect(remove).toHaveBeenCalledTimes(1);
+    expect(stored.steps()).toEqual([
+      'xstate.init -> cart (active)',
+      'NEXT -> payment (active)'
+    ]);
+  });
 
   it('rejects an invalid stepDelay', async () => {
     await expect(
