@@ -19,7 +19,7 @@ must happen:
 
 This cart machine invokes `pay` from a `paying` state, which moves to `done`
 on success and back to `shopping` on failure, as in the
-[cart example](../examples/property-testing-cart):
+[cart example](https://github.com/statelyai/test/tree/main/examples/property-testing-cart):
 
 ```ts
 const whileShopping = ({ snapshot }) => snapshot.matches('shopping');

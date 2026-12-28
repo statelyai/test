@@ -261,9 +261,9 @@ await testPaths(codeModeMachine, {
 });
 ```
 
-The [OpenCode machine](../test/openCodeMachine.ts) needs cases for the feature
+The [OpenCode machine](https://github.com/statelyai/test/blob/main/test/openCodeMachine.ts) needs cases for the feature
 flag and script IDs. The runner discovers payload-free events such as Ctrl+B
-and the timeout. The [driver and replay tests](../test/openCodeMachine.test.ts)
+and the timeout. The [driver and replay tests](https://github.com/statelyai/test/blob/main/test/openCodeMachine.test.ts)
 also use a `checkUnhandled.approve` predicate to verify that an approval sent
 before a foreground script asks for permission leaves the observation
 unchanged.

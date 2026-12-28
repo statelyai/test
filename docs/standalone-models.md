@@ -30,10 +30,10 @@ driver for each path. The driver exposes `send(event)` and `read()`, and can
 provide `settle()` and `dispose()`. The runner compares `read()` with
 `observe(state)` at the initial state and after each event.
 
-The [two-script OpenCode model](../test/openCodeModel.ts) enumerates actions for
+The [two-script OpenCode model](https://github.com/statelyai/test/blob/main/test/openCodeModel.ts) enumerates actions for
 each eligible script ID. It lists Ctrl+B and the 10-second timeout as
 separate choices that both move a script to the background. Its
-[test](../test/model.test.ts) checks that either handoff can fail independently
+[test](https://github.com/statelyai/test/blob/main/test/model.test.ts) checks that either handoff can fail independently
 and records a duplicate background completion notice as a JSON fixture.
 Pass that fixture to `model.replay(fixture, { sut })` to replay the recorded
 event sequence. Use `expect: 'pass'` to check the fixed driver against the

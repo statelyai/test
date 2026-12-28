@@ -210,7 +210,7 @@ generator never takes it.
 
 When the cart and the machine disagree, both functions throw a
 `ModelTestFailureError` that shows the failing sequence step by step. See
-[What a failure looks like](../examples/property-testing-cart#what-a-failure-looks-like)
+[What a failure looks like](https://github.com/statelyai/test/tree/main/examples/property-testing-cart#what-a-failure-looks-like)
 in the cart example.
 
 ## Run tests without fast-check
