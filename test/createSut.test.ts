@@ -119,3 +119,55 @@ it('compares observations from class adapters with their original receivers', as
     })
   });
 });
+
+it('passes a handler’s result to `accepted`', async () => {
+  const accepted = vi.fn((result: unknown) => result === 'ok');
+  const sutReplying = (reply: string) =>
+    createSut(counter, {
+      create: () => ({
+        events: { ADD: () => reply, RESET: async () => reply }
+      }),
+      accepted
+    });
+  const fromEvents = [{ type: 'ADD', amount: 1 }, { type: 'RESET' }] as const;
+
+  await testPaths(counter, { fromEvents, sut: sutReplying('ok') });
+  expect(accepted.mock.calls).toEqual([
+    ['ok', { type: 'ADD', amount: 1 }],
+    ['ok', { type: 'RESET' }]
+  ]);
+  await expect(
+    testPaths(counter, { fromEvents, sut: sutReplying('refused') })
+  ).rejects.toThrow(/ADD/);
+});
+
+it('lets the SUT lag as `agreement` allows', async () => {
+  const sutWith = (agreement: 'every-step' | { within: number }) =>
+    createSut(counter, {
+      create: () => {
+        let count = 0;
+        let shown = 0;
+        return {
+          events: {
+            ADD: ({ amount }) => {
+              shown = count;
+              count += amount;
+            },
+            RESET: () => {
+              count = 0;
+              shown = 0;
+            }
+          },
+          read: () => shown
+        };
+      },
+      projectModel: (snapshot) => snapshot.context.count,
+      agreement
+    });
+  const fromEvents = [{ type: 'ADD', amount: 1 }, { type: 'RESET' }] as const;
+
+  await testPaths(counter, { fromEvents, sut: sutWith({ within: 1 }) });
+  await expect(
+    testPaths(counter, { fromEvents, sut: sutWith('every-step') })
+  ).rejects.toThrow(/diverged/);
+});

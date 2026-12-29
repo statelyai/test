@@ -30,7 +30,7 @@ type EventMapSession<
     readonly [TType in TEvent['type']]: (
       event: EventOfType<TEvent, TType>,
       context: TestSutSendContext<TSnapshot>
-    ) => void | Promise<void>;
+    ) => unknown;
   };
 };
 
@@ -57,7 +57,9 @@ export function createSut<TLogic extends AnyActorLogic>(
   return {
     projectModel: config.projectModel?.bind(config),
     projectSut: config.projectSut?.bind(config),
+    accepted: config.accepted?.bind(config),
     equivalent: config.equivalent?.bind(config),
+    agreement: config.agreement,
     complete: config.complete?.bind(config),
     create: async (context) => {
       const session = await config.create(context);
