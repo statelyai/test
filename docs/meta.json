@@ -1,0 +1,25 @@
+{
+  "title": "Stately Test",
+  "pages": [
+    "index",
+    "quick-start",
+    "concepts",
+    "---Guides---",
+    "events",
+    "standalone-models",
+    "services-and-timers",
+    "playwright",
+    "vitest",
+    "temporal-properties",
+    "coverage",
+    "failures",
+    "watch",
+    "concurrency",
+    "exploration",
+    "deterministic-simulation-testing",
+    "---Reference---",
+    "reference",
+    "comparison",
+    "migration"
+  ]
+}

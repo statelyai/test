@@ -119,5 +119,5 @@ the review step.
 `createPlaywrightSut()` returns the `sut` shape that both `propertyTest()` and
 `testPaths()` take, so the same configuration runs under `testPaths()`.
 
-The [`@statelyai/test` README](../../README.md#test-a-web-page-with-playwright)
-documents every `createPlaywrightSut()` option.
+See [Test a web page with Playwright](../../docs/playwright.md) and the
+[`createPlaywrightSut()` reference](../../docs/reference.md#createplaywrightsut).

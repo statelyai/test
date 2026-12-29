@@ -336,5 +336,4 @@ Passing `seed`, `path`, and `replayPath` to `propertyTest()` with the options
 from test 2 reruns the shrunk case directly. That depends on the generators
 and the fast-check version staying the same; the fixture does not.
 
-See [Replay a failure](../../README.md#replay-a-failure) in the
-package README for the options `replayTest()` accepts.
+See [Replay a failure](../../docs/failures.md#replay-a-failure) for the options `replayTest()` accepts.
