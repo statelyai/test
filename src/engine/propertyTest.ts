@@ -3688,7 +3688,7 @@ export class PropertyScenarioRunner<
         | ((context: TestSutDisposeContext) => void | Promise<void>)
         | undefined;
       const context: TestSutDisposeContext = {
-        passed: this.finished,
+        passed: this.finished && !this.abandoned,
         ...(this.failure ? { failure: this.failure } : {})
       };
       this.disposals[kind] = (async () => dispose?.(context))().then(
