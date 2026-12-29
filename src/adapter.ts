@@ -455,7 +455,10 @@ class FastCheckAdapter implements TestAdapter<FastCheckGeneratorKind> {
     ) => {
       if (!unfinished) return;
       timedOut = true;
-      await unfinished.failInspection(new Error(message));
+      const attempt = unfinished;
+      unfinished = undefined;
+      await attempt.failInspection(new Error(message));
+      await attempt.abandon();
     };
     const runCommands = async (
       generated: Iterable<

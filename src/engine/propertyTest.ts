@@ -63,7 +63,11 @@ import {
 } from './outcomes.ts';
 import { formatTestStatistics } from './report.ts';
 import { implicitInputTypes, SutReceiver } from './receive.ts';
-import { hostSetImmediate, hostSetTimeout } from './hostTimers.ts';
+import {
+  hostClearTimeout,
+  hostSetImmediate,
+  hostSetTimeout
+} from './hostTimers.ts';
 import {
   ModelInspector,
   type TestInspector,
@@ -1433,6 +1437,8 @@ export interface PropertyRoundItem {
 
 /** Most events in one concurrent round. */
 const MAX_ROUND_EVENTS = 4;
+/** How long a timed-out run's sessions get to dispose. */
+const ABANDON_GRACE_MS = 1_000;
 /** Most model states kept for the orders that fit ambiguous rounds. */
 const MAX_ROUND_STATES = 64;
 
@@ -1859,6 +1865,7 @@ export class PropertyScenarioRunner<
   private stableStep = 0;
   private started = false;
   private finished = false;
+  private abandoned = false;
   private sutSession: TestSutSession<TSnapshot, TEvent> | undefined;
   private referenceSession: TestReferenceSession<TEvent> | undefined;
   private receiver?: SutReceiver<TEvent>;
@@ -2158,6 +2165,11 @@ export class PropertyScenarioRunner<
     }
     if (this.sut) {
       this.sutSession = await this.sut.create(context);
+    }
+    if (this.abandoned) {
+      // Given up on while a session was still being created.
+      await this.abandon();
+      this.assertStarted();
     }
     const session = this.sutSession;
     if (receive === 'paths' && session?.receive) {
@@ -3629,6 +3641,47 @@ export class PropertyScenarioRunner<
     return this.stableStep;
   }
 
+  /**
+   * Disposes the sessions of a run that exceeded its time limit. Such a run may
+   * wait forever for a hook that never settles, so it can't be relied on to
+   * dispose them itself. If it does go on, its next command throws. A `dispose`
+   * that doesn't settle, or fails, must not hide the time limit.
+   */
+  public async abandon(): Promise<void> {
+    this.abandoned = true;
+    this.receiver?.stop();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      this.disposeSessions(),
+      new Promise<void>((resolve) => {
+        timer = hostSetTimeout(resolve, ABANDON_GRACE_MS);
+      })
+    ]);
+    hostClearTimeout(timer);
+  }
+
+  private async disposeSessions(): Promise<unknown[]> {
+    const errors: unknown[] = [];
+    const sessions = [this.sutSession, this.referenceSession];
+    this.sutSession = undefined;
+    this.referenceSession = undefined;
+    const context: TestSutDisposeContext = {
+      passed: this.finished,
+      ...(this.failure ? { failure: this.failure } : {})
+    };
+    for (const session of sessions) {
+      const dispose = session?.dispose as
+        | ((context: TestSutDisposeContext) => void | Promise<void>)
+        | undefined;
+      try {
+        await dispose?.(context);
+      } catch (error) {
+        errors.push(error);
+      }
+    }
+    return errors;
+  }
+
   public async dispose(): Promise<void> {
     const errors: unknown[] = [];
     this.receiver?.stop();
@@ -3646,22 +3699,7 @@ export class PropertyScenarioRunner<
         releaseActiveOutcomeRegistry(this.executionConfig.registry);
       }
     }
-    const disposeContext: TestSutDisposeContext = {
-      passed: this.finished,
-      ...(this.failure ? { failure: this.failure } : {})
-    };
-    for (const dispose of [
-      this.sutSession?.dispose,
-      this.referenceSession?.dispose
-    ]) {
-      try {
-        await dispose?.(disposeContext);
-      } catch (error) {
-        errors.push(error);
-      }
-    }
-    this.sutSession = undefined;
-    this.referenceSession = undefined;
+    errors.push(...(await this.disposeSessions()));
     const disposalError = errors.length
       ? new AggregateError(errors, 'Property scenario disposal failed')
       : undefined;
@@ -4567,6 +4605,9 @@ export class PropertyScenarioRunner<
   private assertStarted(): void {
     if (!this.started) {
       throw new Error('Property scenario runner has not been started');
+    }
+    if (this.abandoned) {
+      throw new Error('The run was given up on after its time limit');
     }
   }
 
