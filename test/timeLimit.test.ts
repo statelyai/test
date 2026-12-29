@@ -284,7 +284,8 @@ describe('runs that exceed their time limit', () => {
       propertyTest(flip, {
         seed: 1,
         numRuns: 5,
-        timeout: 50,
+        // Leaves time to reach `receive`, which itself gives up after 1,000ms.
+        timeout: 500,
         endOnFailure: true,
         events: { GO: fc.constant({}) },
         sut: {
