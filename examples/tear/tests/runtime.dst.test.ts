@@ -89,6 +89,9 @@ test('waits for async work before comparing', async () => {
 test('keeps the methods of a class session', async () => {
   class Session {
     #count = 0;
+    get connection() {
+      throw new Error('never read');
+    }
     send() {
       setTimeout(() => this.#count++, 0);
     }

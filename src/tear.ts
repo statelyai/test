@@ -40,7 +40,8 @@ import {
   defaultFormatSnapshot,
   formatEventForTrace,
   snapshotKey,
-  type TestSut
+  type TestSut,
+  type TestSutSession
 } from './engine/propertyTest.ts';
 import type { TestPathsOptions } from './engine/testPaths.ts';
 
@@ -49,19 +50,36 @@ const MAX_TIMERS_PER_MOVE = 10_000;
 
 // ------------------------------------------------- Stately Test runs the test
 
-/** A plain copy of an object, inherited members included, with bound methods. */
-function bound<T extends object>(target: T): T {
-  const copy: Record<string, unknown> = {};
-  for (
-    let owner: object = target;
-    owner && owner !== Object.prototype;
-    owner = Object.getPrototypeOf(owner)
-  ) {
-    for (const key of Object.getOwnPropertyNames(owner)) {
-      if (key === 'constructor' || Object.hasOwn(copy, key)) continue;
-      const value = Reflect.get(target, key);
-      copy[key] = typeof value === 'function' ? value.bind(target) : value;
-    }
+// Typed as records, so that a new member can't be left out.
+const sutMembers: Record<keyof TestSut<any, any>, true> = {
+  accepted: true,
+  agreement: true,
+  complete: true,
+  create: true,
+  equivalent: true,
+  projectModel: true,
+  projectSut: true
+};
+const sessionMembers: Record<keyof TestSutSession<any, any>, true> = {
+  advance: true,
+  check: true,
+  checkpoint: true,
+  dispose: true,
+  read: true,
+  receive: true,
+  send: true,
+  settle: true,
+  states: true,
+  stop: true
+};
+
+/** Copies the members of an object or class instance, with bound methods. */
+function bound<T extends object>(target: T, members: Record<keyof T, true>): T {
+  const copy: Partial<T> = {};
+  for (const key of Object.keys(members) as (keyof T)[]) {
+    const value = target[key];
+    if (value === undefined) continue;
+    copy[key] = typeof value === 'function' ? value.bind(target) : value;
   }
   return copy as T;
 }
@@ -81,7 +99,7 @@ export function withTearSut<
   TEvent extends EventObject
 >(sut: TestSut<TSnapshot, TEvent>): TestSut<TSnapshot, TEvent> {
   return {
-    ...bound(sut),
+    ...bound(sut, sutMembers),
     create: async (context) => {
       // Loaded here so that `tear test` files, which bring their own runtime,
       // never load this one.
@@ -95,7 +113,7 @@ export function withTearSut<
       reset();
       const session = await sut.create(context);
       return {
-        ...bound(session),
+        ...bound(session, sessionMembers),
         settle: async () => {
           await dst.advanceMs(0);
           await session.settle?.();
@@ -620,28 +638,35 @@ export function checkLog<
           event.type === 'xstate.after' &&
           (event as unknown as { delay: unknown }).delay === step.after
       );
-      const timer =
-        pending.find((candidate) => dueAt(state, candidate) === state.now) ??
-        pending[0];
-      if (!timer) {
-        return fail(
+      if (!pending.length) {
+        fail(
           index,
           `entry ${index + 1}: no transition after ${step.after} is pending in ${formatState(state)}`
         );
       }
-      if (time && dueAt(state, timer) !== state.now) {
+      // Several can be due at once. The machine may decline some of them.
+      const due = time
+        ? pending.filter((timer) => dueAt(state, timer) === state.now)
+        : pending;
+      if (!due.length) {
         fail(
           index,
-          `entry ${index + 1}: the transition after ${step.after} fired at ${state.now}, and is due at ${dueAt(state, timer)}`
+          `entry ${index + 1}: the transition after ${step.after} fired at ${state.now}, and is due at ${dueAt(state, pending[0])}`
         );
       }
-      if (!takesTransition(machine, state, timer)) {
+      const at = due.findIndex((timer) =>
+        takesTransition(machine, state, timer)
+      );
+      if (at < 0) {
         fail(
           index,
           `entry ${index + 1}: the machine takes no transition after ${step.after} in ${formatState(state)}`
         );
       }
-      state = fire(machine, state, timer);
+      // With times, the ones declined before it have fired too.
+      for (const timer of time ? due.slice(0, at + 1) : [due[at]]) {
+        state = fire(machine, state, timer);
+      }
       return;
     }
     const result = send(machine, state, step as EventObject);

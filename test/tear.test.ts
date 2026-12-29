@@ -167,6 +167,36 @@ describe('checkLog()', () => {
     });
   });
 
+  it('finds the timer that fired among several due at once', () => {
+    const wait = (ready: boolean) => ({
+      initial: 'waiting',
+      states: {
+        waiting: {
+          after: { 300: () => (ready ? { target: 'done' } : undefined) }
+        },
+        done: {}
+      }
+    });
+    const parallel = createMachine({
+      id: 'parallel',
+      type: 'parallel',
+      states: { a: wait(false), b: wait(true), c: wait(true) }
+    });
+    const options = {
+      toStep: () => ({ after: 300 }),
+      time: (entry: { at: number }) => entry.at,
+      startedAt: 0
+    };
+    const fired = { at: 300 };
+    checkLog(parallel, [fired, fired], { ...options, now: 400 });
+    expect(() => checkLog(parallel, [fired, fired, fired], options)).toThrow(
+      /entry 3/
+    );
+    expect(() => checkLog(parallel, [fired], { ...options, now: 400 })).toThrow(
+      /was due at 300/
+    );
+  });
+
   it('refuses options that check nothing on their own', () => {
     expect(() => checkLog(saver, log, { toStep, observed: 'clean' })).toThrow(
       /pass `observed` and `projectModel` together/
