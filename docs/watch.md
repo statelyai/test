@@ -37,7 +37,9 @@ appear without waiting, so the failure is reported right away. To show every
 step without a delay, pass `inspect: inspector.inspect`.
 
 The model appears as one actor that restarts for every run, also across calls
-that share an inspector and a machine. A failing run ends
+that share an inspector and a machine. Each step is shown just before your app
+performs it, so the latest step is the one being run. A run that passes ends with
+a `test.passed` event. A failing run ends
 with a `test.failed` event, in the state it failed in. So does a run that
 `interruptAfterTimeLimit` cuts off, even when the test passes, and a
 `replayTest()` call that throws `ReplayNotReproducedError`. Runs that shrink the
