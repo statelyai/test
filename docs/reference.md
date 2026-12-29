@@ -268,7 +268,7 @@ runner sends that event. Configure payload generation in the runner's
 | `equivalent(model, observed)` | Compares the projections. Defaults to structural deep equality. |
 | `agreement` | `'every-step'` (the default) fails on the first step where the projections differ. `{ within }` lets the SUT lag: each observation may match the model's projection from any of the last `within` steps (or `{ ms }`), and the run must end, after draining, with the two equal. |
 | `accepted(result, event)` | Says whether the SUT accepted the event, from `send()`'s result. Must be `true` for on-model events and `false` for off-model ones. A throwing send for an off-model event counts as `false`; for an on-model event it fails with `SUT send failed`. |
-| `complete({ passed, failure })` | Called once when the campaign ends, after every session was disposed. A session of a run that exceeded its time limit may still be open if it takes more than a second to dispose or to be created. `failure` is the error the campaign throws. |
+| `complete({ passed, failure })` | Called once when the campaign ends, after every session was disposed. A run that exceeded its time limit may leave a session open for longer: one that takes more than a second to dispose, or one whose `create()` is still pending, which is disposed once it is created. `failure` is the error the campaign throws. |
 
 `TestSutSession`, returned by `create()`:
 
