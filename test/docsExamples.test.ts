@@ -52,6 +52,7 @@ import { getShortestPaths } from 'xstate/graph';
 import { fromEffectSchemas } from '../src/effect-schema.ts';
 import { createPlaywrightSut } from '../src/playwright.ts';
 import { it as modelIt, withModelTests } from '../src/vitest.ts';
+import { testPaths as testPathsWithoutFastCheck } from '../src/paths.ts';
 import { FakePage, FakeTestInfo } from './fakePage.ts';
 
 // ---------------------------------------------------------------- Quick start
@@ -272,6 +273,34 @@ describe('docs: Quick start', () => {
         Object.values(snapshot.context.items).some((qty) => qty >= 2)
     });
     expect(shortest.coverage.eventTypes.uncovered).toEqual(['REMOVE']);
+  });
+
+  it('Run tests without fast-check', async () => {
+    const { results } = await testPathsWithoutFastCheck(cartMachine, {
+      pathGenerator: 'shortest',
+      events: { ADD: () => ({ sku: 'apple' }) },
+      sut: cartSut,
+      stopWhen: (snapshot) =>
+        Object.values(snapshot.context.items).some((qty) => qty >= 2)
+    });
+
+    expect(results.length).toBeGreaterThan(0);
+  });
+});
+
+describe('docs: Watch a test run live', () => {
+  it('shows the steps of each path to the inspector', async () => {
+    let received = 0;
+    const { results } = await testPaths(cartMachine, {
+      events,
+      sut: cartSut,
+      stopWhen: (snapshot) =>
+        Object.values(snapshot.context.items).some((qty) => qty >= 2),
+      inspect: { inspector: () => void received++, stepDelay: 0 }
+    });
+
+    expect(results.length).toBeGreaterThan(0);
+    expect(received).toBeGreaterThan(results.length);
   });
 });
 
