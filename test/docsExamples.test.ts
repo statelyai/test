@@ -142,57 +142,61 @@ function dimensionLines(report: string): string[] {
 }
 
 describe('README: Example', () => {
-  it('shrinks the zero-quantity bug to ADD, REMOVE', async () => {
-    class Cart {
-      items: Record<string, number> = {};
-      add(sku: string) {
-        this.items[sku] = (this.items[sku] ?? 0) + 1;
+  class Cart {
+    items: Record<string, number> = {};
+    add(sku: string) {
+      this.items[sku] = (this.items[sku] ?? 0) + 1;
+    }
+    remove(sku: string) {
+      if (this.items[sku]) this.items[sku]--;
+    }
+  }
+  const readmeMachine = createMachine({
+    schemas: {
+      context: types<{ items: Record<string, number> }>(),
+      events: {
+        ADD: types<{ sku: string }>(),
+        REMOVE: types<{ sku: string }>()
       }
-      remove(sku: string) {
-        if (this.items[sku]) this.items[sku]--;
+    },
+    context: { items: {} },
+    on: {
+      ADD: ({ context, event }) => {
+        const quantity = (context.items[event.sku] ?? 0) + 1;
+        return {
+          context: { items: { ...context.items, [event.sku]: quantity } }
+        };
+      },
+      REMOVE: ({ context, event }) => {
+        const { [event.sku]: quantity = 0, ...items } = context.items;
+        if (quantity > 1) items[event.sku] = quantity - 1;
+        return { context: { items } };
       }
     }
-    const readmeMachine = createMachine({
-      schemas: {
-        context: types<{ items: Record<string, number> }>(),
-        events: {
-          ADD: types<{ sku: string }>(),
-          REMOVE: types<{ sku: string }>()
-        }
-      },
-      context: { items: {} },
-      on: {
-        ADD: ({ context, event }) => {
-          const quantity = (context.items[event.sku] ?? 0) + 1;
-          return {
-            context: { items: { ...context.items, [event.sku]: quantity } }
-          };
-        },
-        REMOVE: ({ context, event }) => {
-          const { [event.sku]: _removed, ...items } = context.items;
-          return { context: { items } };
-        }
-      }
-    });
-    const sku = fc.constantFrom('apple', 'pear');
+  });
+  const sku = fc.constantFrom('apple', 'pear');
 
-    const failure = await propertyTest(readmeMachine, {
+  const run = (createCart: () => Cart) =>
+    propertyTest(readmeMachine, {
       seed: 1,
       events: { ADD: fc.record({ sku }), REMOVE: fc.record({ sku }) },
       sut: {
         create: () => {
-          const cart = new Cart();
+          const cart = createCart();
           return {
             send: (event) =>
-              event.type === 'ADD'
-                ? cart.add(event.sku)
-                : cart.remove(event.sku),
+              event.type === 'ADD' ? cart.add(event.sku) : cart.remove(event.sku),
             read: () => ({ ...cart.items })
           };
         },
         projectModel: (snapshot) => snapshot.context.items
       }
-    }).catch((error: unknown) => error);
+    });
+
+  it('shrinks the zero-quantity bug to ADD, REMOVE', async () => {
+    const failure = await run(() => new Cart()).catch(
+      (error: unknown) => error
+    );
 
     expect(failure).toBeInstanceOf(ModelTestFailureError);
     expect((failure as Error).message).toContain(
@@ -202,6 +206,17 @@ describe('README: Example', () => {
      model:    {}
      observed: {"pear":0}`
     );
+  });
+
+  it('passes once removing the last item deletes it', async () => {
+    class FixedCart extends Cart {
+      override remove(sku: string) {
+        super.remove(sku);
+        if (this.items[sku] === 0) delete this.items[sku];
+      }
+    }
+
+    await run(() => new FixedCart());
   });
 });
 

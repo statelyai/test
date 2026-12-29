@@ -2,7 +2,7 @@
 
 Test any app with a model.
 
-You write a small model of how a feature should behave. Stately Test generates sequences of events from it, runs each one against the model and your app, and fails when the two disagree. A failure is shrunk to the shortest sequence that causes it, and it replays exactly.
+You write a small model of how a feature should behave. Stately Test generates sequences of events from it, runs each one against the model and your app, and fails when the two disagree. A failing random sequence is shrunk to a short one that you can replay.
 
 Your app doesn't need to use XState. Anything a test can drive works: a React component, a web page through Playwright, an HTTP API, a CLI, or a plain class.
 
@@ -30,7 +30,7 @@ class Cart {
 }
 ```
 
-The model says what should happen: `REMOVE` takes the item out of the cart.
+The model says what should happen: `REMOVE` lowers the item's quantity by one, and takes the item out of the cart when none are left.
 
 ```ts
 import { createMachine, types } from 'xstate';
@@ -50,7 +50,8 @@ const cartMachine = createMachine({
       return { context: { items: { ...context.items, [event.sku]: quantity } } };
     },
     REMOVE: ({ context, event }) => {
-      const { [event.sku]: _removed, ...items } = context.items;
+      const { [event.sku]: quantity = 0, ...items } = context.items;
+      if (quantity > 1) items[event.sku] = quantity - 1;
       return { context: { items } };
     }
   }
@@ -95,7 +96,7 @@ You didn't write a test for removing the last item, but it finds the bug and red
 
 ## What you can do with it
 
-- [Walk every path](https://stately.ai/docs/packages/test/quick-start#walk-the-state-graph-with-testpaths) through a model, or generate random sequences.
+- [Walk paths](https://stately.ai/docs/packages/test/quick-start#walk-the-state-graph-with-testpaths) through a model, or generate random sequences.
 - [Test a web page](https://stately.ai/docs/packages/test/playwright) with Playwright.
 - [Replay failures](https://stately.ai/docs/packages/test/failures) from JSON, and run saved ones first.
 - [Watch a test run live](https://stately.ai/docs/packages/test/watch) in the Stately inspector.
