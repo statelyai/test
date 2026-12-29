@@ -66,7 +66,7 @@ Keep your own `settle()`, `advance()`, and `dispose()` if you need them. They ru
 
 The test file has to run under tear:
 
-- **Bun**: add `preload = ["@anomaly/tear/bun/preload"]` under `[test]` in `bunfig.toml`, and name the file `*.dst.test.ts`. tear only takes over files with that name or files that import `@anomaly/tear/dst` themselves.
+- **Bun**: add `preload = ["@anomaly/tear/bun/preload"]` under `[test]` in `bunfig.toml`, and name the file `*.dst.test.ts`. tear only takes over files with that name or files that import `@anomaly/tear/dst` themselves. In CI, run it as `CI=false bun test`: tear 0.4 reads `test.only` as it loads, and Bun refuses that when `CI` is set.
 - **Vitest 5**: add `tearVitestPlugin()` from `@anomaly/tear/vitest` to `plugins`.
 
 ## Let tear run the test
