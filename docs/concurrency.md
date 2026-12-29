@@ -98,10 +98,18 @@ await propertyTest(documentMachine, {
   fake timer hangs until the test times out. The SUT's clock gets that far ahead of
   the model's, so keep generated `advance` amounts well above a few
   milliseconds.
+- `maxTicks` (default `10000`): how many times in a row `tick` may be called
+  before the clock stops, for work that never finishes. Raise it when the SUT
+  waits longer than that.
 
 All timing comes from `context.seed`. A failure lists when each call ran, and
 `replayTest()` repeats the timing from the failure's `fixture`. Shrinking
 removes events but doesn't simplify the timing itself.
+
+Replay is only exact when the SUT's work doesn't take real time. Held calls keep
+being released while a step waits, so a real request or timer that is slower or
+faster on replay can change which ones run. Use fakes and fake timers, as for any
+[deterministic simulation](./deterministic-simulation-testing.md).
 
 Only calls that go through `context.timing` are affected. Timers stay on the
 clock that `advance` moves, and work in other processes is out of reach. If more

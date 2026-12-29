@@ -339,14 +339,58 @@ describe('withTiming()', () => {
     }
   });
 
-  it('stops moving the clock for work that never finishes', async () => {
+  it('keeps moving the clock for a long fake timer', async () => {
+    let now = 0;
+    let finish = () => {};
+    const timing = await timingFor(3, () => {
+      if (++now === 2_500) finish();
+    });
+    const call = timing.call(
+      () => new Promise<void>((resolve) => (finish = resolve)),
+      'slow'
+    );
+    await call.finish();
+    expect(now).toBeGreaterThanOrEqual(2_500);
+  });
+
+  it('lists the held calls when create() fails', async () => {
+    const failure = await caught(
+      propertyTest(notesMachine, {
+        seed: 1,
+        numRuns: 1,
+        events: { SAVE: fc.constant({}) },
+        sut: withTiming<any, any>({
+          create: async ({ timing }) => {
+            await timing.wrap(async () => {
+              throw new Error('init failed');
+            }, 'load')();
+            return { send: () => {} };
+          }
+        })
+      })
+    );
+    expect(failure!.message).toContain('init failed');
+    expect(failure!.message).toContain('start: load#1 released');
+  });
+
+  it('stops moving the clock for work that never finishes, and says so', async () => {
     let ticks = 0;
-    const timing = await timingFor(3, () => ticks++);
+    let timing!: TestTiming;
+    await withTiming<any, any>(
+      {
+        create: (context) => {
+          timing = context.timing;
+          return { send: () => {} };
+        }
+      },
+      { tick: () => ticks++, maxTicks: 50 }
+    ).create({ seed: 3 } as any);
     void timing.call(() => new Promise(() => {}), 'stuck').finish();
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await vi.waitFor(() =>
+      expect(timing.log.at(-1)).toContain('still waiting after 50 ticks')
+    );
     const before = ticks;
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await new Promise((resolve) => setTimeout(resolve, 20));
     expect(ticks).toBe(before);
-    expect(ticks).toBeGreaterThan(0);
   });
 });

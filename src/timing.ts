@@ -6,12 +6,6 @@ import type {
   TestSutSession
 } from './engine/index.ts';
 
-/**
- * How many ticks in a row move a fake clock while nothing is held back. After
- * that, the work must be waiting for something other than the clock.
- */
-const MAX_IDLE_TICKS = 1_000;
-
 /** @experimental */
 export interface TestTimingOptions {
   /**
@@ -31,6 +25,12 @@ export interface TestTimingOptions {
    * under test runs on fake timers. The model's clock does not move with it.
    */
   readonly tick?: () => unknown;
+  /**
+   * The most times in a row `tick` is called while nothing is held back.
+   * Raise it for a system under test that waits longer than this many ticks.
+   * Defaults to `10_000`.
+   */
+  readonly maxTicks?: number;
 }
 
 /**
@@ -206,7 +206,7 @@ class SeededTiming implements TestTiming {
   }
 
   private async pump(): Promise<void> {
-    const { tick } = this.options;
+    const { tick, maxTicks = 10_000 } = this.options;
     // Counts seeded choices only. How often the loop goes round while started
     // work takes real time varies between runs, so it must not affect them.
     let choice = 0;
@@ -232,8 +232,13 @@ class SeededTiming implements TestTiming {
         );
         if (candidates[pick]) this.release(candidates[pick]);
         else await tick?.();
-      } else if (tick && idleTicks++ < MAX_IDLE_TICKS) {
+      } else if (tick && idleTicks < maxTicks) {
         await tick();
+        if (++idleTicks === maxTicks) {
+          this.note(
+            `still waiting after ${maxTicks} ticks, so the clock stopped (see maxTicks)`
+          );
+        }
       } else {
         // Started work may take real time, such as an actual request. The
         // test's own timeout bounds this wait, as for any other promise.
@@ -325,7 +330,15 @@ export function withTiming<
       // while they run. The other hooks only observe the SUT or move its clock:
       // releasing calls whenever one of them takes a moment would undo the
       // delays. One that does wait for a held call uses `timing.until()`.
-      const session = await timing.until(sut.create({ ...context, timing }));
+      const saveLog = () => {
+        failedLog = [...timing.log];
+      };
+      const session = await timing
+        .until((async () => sut.create({ ...context, timing }))())
+        .catch((error: unknown) => {
+          saveLog();
+          throw error;
+        });
       return {
         send: (event, sendContext) =>
           step(event.type, () =>
@@ -346,7 +359,7 @@ export function withTiming<
         check: session.check?.bind(session),
         dispose: async (result) => {
           // The last failing attempt is the counterexample that gets reported.
-          if (!result.passed) failedLog = [...timing.log];
+          if (!result.passed) saveLog();
           await session.dispose?.(result);
         }
       };
