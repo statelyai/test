@@ -84,9 +84,10 @@ await propertyTest(documentMachine, {
   a database client that the app calls itself.
 - `until(promise)` runs held calls until `promise` settles. `create()` and
   `send()` are already run this way, so they can await wrapped calls. Other
-  session hooks, such as `advance()` and `settle()`, never release a held call.
-  If one has to wait for a wrapped call, await it with
-  `timing.until(...)`, or the hook waits forever.
+  session hooks, such as `advance()` and `settle()`, don't release held calls
+  while they run. Calls whose delay is over run right after `advance()`. If a
+  hook has to wait for a wrapped call, await it with `timing.until(...)`, or the
+  hook waits forever.
 
 `withTiming(sut, options)` accepts:
 

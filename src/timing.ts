@@ -375,16 +375,16 @@ export function withTiming<
         stop: session.stop?.bind(session),
         check: session.check?.bind(session),
         dispose: async (result) => {
-          // The last failing attempt is the counterexample that gets reported.
-          if (!result.passed) end(false);
-          // A passing run still fails if its disposal does, or times out.
+          // Ends the run only after its disposal, which may make timed calls
+          // too, and may fail or time out after a run that passed.
           try {
             await session.dispose?.(result);
           } catch (error) {
             end(false);
             throw error;
           }
-          end(true);
+          // The last failing attempt is the counterexample that gets reported.
+          end(result.passed);
         }
       };
     },

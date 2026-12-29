@@ -445,6 +445,20 @@ describe('withTiming()', () => {
     expect(failure.message).toContain('flush#1 released');
   });
 
+  it('lists calls made while a failed run is disposed', async () => {
+    const sut = withTiming<any, any>({
+      create: ({ timing }) => ({
+        send: () => {},
+        dispose: () => timing.call(() => {}, 'flush').finish()
+      })
+    });
+    const session = await sut.create({ seed: 1 } as any);
+    await session.dispose!({ passed: false } as any);
+    const failure = new Error('failed');
+    await sut.complete!({ passed: false, failure } as any);
+    expect(failure.message).toContain('flush#1 released');
+  });
+
   it('keeps the log of the latest run when setup of an earlier one fails late', async () => {
     let failSetup!: (error: Error) => void;
     const setups = [
