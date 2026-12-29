@@ -38,7 +38,10 @@ step without a delay, pass `inspect: inspector.inspect`.
 
 The model appears as one actor that restarts for every run, also across calls
 that share an inspector and a machine. Each step is shown just before your app
-performs it, so the latest step is the one being run. A run that passes ends with
+performs it, so the latest step is the one being run. With `concurrency` above 1
+(pure mode only), your app receives all the events of a
+[concurrent round](./concurrency.md) before the steps of that round are shown.
+A run that passes ends with
 a `test.passed` event. A failing run ends
 with a `test.failed` event, in the state it failed in. So does a run that
 `interruptAfterTimeLimit` cuts off, even when the test passes, and a
