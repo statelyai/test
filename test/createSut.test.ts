@@ -1,6 +1,7 @@
 import { createMachine, types } from 'xstate';
 import { expectTypeOf } from 'vitest';
-import { createSut } from '../src/index.ts';
+import * as fc from 'fast-check';
+import { createSut, propertyTest } from '../src/index.ts';
 import { testPaths } from '../src/paths.ts';
 
 const counter = createMachine({
@@ -75,6 +76,43 @@ it.each(['UNHANDLED', 'toString'])(
     });
   }
 );
+
+describe('a missing handler is not a refusal', () => {
+  const machine = createMachine({
+    schemas: { events: { GO: types<{}>() } }
+  });
+  const missing = {
+    cause: expect.objectContaining({
+      message: 'No SUT handler configured for event "GO"'
+    })
+  };
+  const sut = (accepted?: () => boolean) =>
+    createSut(machine, {
+      accepted,
+      // @ts-expect-error GO has no handler
+      create: () => ({ events: {} })
+    });
+
+  it('with `accepted`', async () => {
+    await expect(
+      testPaths(machine, { fromEvents: [{ type: 'GO' }], sut: sut(() => true) })
+    ).rejects.toMatchObject(missing);
+  });
+
+  it.each([undefined, 2])(
+    "with `offModel: 'rejected'` and concurrency %s",
+    async (concurrency) => {
+      await expect(
+        propertyTest(machine, {
+          seed: 1,
+          events: { GO: { generate: fc.constant({}), offModel: 'rejected' } },
+          concurrency,
+          sut: sut()
+        })
+      ).rejects.toMatchObject(missing);
+    }
+  );
+});
 
 it('requires a handler for each declared event', () => {
   if (false) {
