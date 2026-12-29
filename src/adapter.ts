@@ -446,6 +446,17 @@ class FastCheckAdapter implements TestAdapter<FastCheckGeneratorKind> {
       replayPath: this.options.replayPath
     });
     let schedulerReport: FastCheckSchedulerReport | undefined;
+    let unfinished: PropertyScenarioRunner<TSnapshot, TEvent> | undefined;
+    let timedOut = false;
+    // fast-check runs one attempt at a time, and only leaves one running when it
+    // exceeds a time limit. What that attempt still does no longer counts.
+    const failUnfinished = async (
+      message = 'The run exceeded its time limit'
+    ) => {
+      if (!unfinished) return;
+      timedOut = true;
+      await unfinished.failInspection(new Error(message));
+    };
     const runCommands = async (
       generated: Iterable<
         fc.AsyncCommand<
@@ -457,7 +468,13 @@ class FastCheckAdapter implements TestAdapter<FastCheckGeneratorKind> {
       scheduler: fc.Scheduler | undefined,
       runSeed: number
     ) => {
+      await failUnfinished();
       const runner = request.createRunner();
+      if (timedOut) {
+        // Every later attempt shrinks the timeout.
+        runner.setInspector(undefined);
+      }
+      unfinished = runner;
       // Carried in the counterexample, so `seed`/`path` replay restores it.
       runner.setRunSeed(runSeed);
       const scenario = async () => {
@@ -482,7 +499,11 @@ class FastCheckAdapter implements TestAdapter<FastCheckGeneratorKind> {
           }
           await runner.finish();
         } finally {
-          await runner.dispose();
+          try {
+            await runner.dispose();
+          } finally {
+            if (unfinished === runner) unfinished = undefined;
+          }
         }
       };
       if (!scheduler) {
@@ -553,6 +574,11 @@ class FastCheckAdapter implements TestAdapter<FastCheckGeneratorKind> {
       property as fc.IAsyncProperty<unknown[]>,
       parameters as fc.Parameters<unknown[]>
     );
+    if (result.failed) {
+      await failUnfinished();
+    } else if (result.interrupted) {
+      await failUnfinished('The run was interrupted by the time limit');
+    }
     // `fc.check` returns the run details instead of reporting them, so the
     // reporters are called here, once per adapter run.
     if (this.options.asyncReporter) {

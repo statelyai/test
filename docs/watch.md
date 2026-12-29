@@ -1,0 +1,48 @@
+---
+title: 'Watch a test run live'
+description: 'See the model move through its states in a live inspector while a test drives your app.'
+---
+
+The examples use `cartMachine`, `events`, and `cartSut` from the [quick start](./quick-start.md).
+
+Pass `inspect` to see the model move through its states while the test drives
+the system under test. It is off unless you set it, and takes the same callback
+as the `inspect` option of XState's `createActor()`, such as the one from
+[`@statelyai/sdk`](https://www.npmjs.com/package/@statelyai/sdk):
+
+```ts
+import { createInspector } from '@statelyai/sdk/inspect';
+
+// Only when asked for: WATCH=1 npx vitest run cart.test.ts
+const inspector = process.env.WATCH
+  ? createInspector({ launch: 'browser' })
+  : undefined;
+await inspector?.ready;
+
+await testPaths(cartMachine, {
+  events,
+  sut: cartSut,
+  inspect: inspector && { inspector: inspector.inspect, stepDelay: 500 }
+});
+
+inspector?.destroy();
+```
+
+`stepDelay` waits that many real milliseconds after each step, so you can follow
+along. Raise the test timeout to match. Once a run fails, any steps not shown yet
+appear without waiting, so the failure is reported right away. To show every
+step without a delay, pass `inspect: inspector.inspect`.
+
+The model appears as one actor that restarts for every run, also across calls
+that share an inspector and a machine. A failing run ends
+with a `test.failed` event, in the state it failed in. So does a run that
+`interruptAfterTimeLimit` cuts off, even when the test passes, and a
+`replayTest()` call that throws `ReplayNotReproducedError`. Runs that shrink the
+failure are not shown; to watch the shrunk sequence, pass `inspect` to
+[`replayTest()`](./failures.md#replay-a-failure). Only the model's own steps are shown, not its child actors.
+
+The inspector receives the events with their payloads, full snapshots with
+context, action parameters, and the error of a failing run, which carries its
+trace and fixture. A hosted inspector gets this data too, so keep secrets out of
+the model and its events. An inspector must not modify the objects it receives:
+the test uses the same ones.

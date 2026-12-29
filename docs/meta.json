@@ -13,6 +13,7 @@
     "temporal-properties",
     "coverage",
     "failures",
+    "watch",
     "concurrency",
     "exploration",
     "deterministic-simulation-testing",

@@ -107,5 +107,5 @@ value back into a snapshot.
 `run(request)` method that drives runners and returns a result. See
 [`TestAdapter`](./reference.md#testadapter) in the reference for the request and the runner
 lifecycle, and
-[`test/randomAdapter.ts`](../test/randomAdapter.ts) for a dependency-free
+[`test/randomAdapter.ts`](https://github.com/statelyai/test/blob/main/test/randomAdapter.ts) for a dependency-free
 adapter without shrinking.

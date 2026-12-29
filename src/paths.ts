@@ -72,6 +72,8 @@ export {
   replayTest,
   serializeTestTrace,
   type TestFixture,
+  type TestInspector,
+  type TestInspectOptions,
   type TestSut,
   type TestSutSession,
   type TestTrace

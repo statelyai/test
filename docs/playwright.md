@@ -130,6 +130,6 @@ sut: createPlaywrightSut(page, {
 A mock runs before the event action, only when the resolved case differs from
 the last one applied. Routes a mock installs are removed before another case's
 mock is applied and when the run ends.
-[`examples/property-testing-playwright`](../examples/property-testing-playwright)
+[`examples/property-testing-playwright`](https://github.com/statelyai/test/tree/main/examples/property-testing-playwright)
 is a runnable version. All options are listed under
 [`createPlaywrightSut()`](./reference.md#createplaywrightsut) in the reference.

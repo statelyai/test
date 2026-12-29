@@ -25,7 +25,7 @@ Both take the same `events` and `sut` options, return the same coverage object, 
 - [Quick start](./quick-start.md): test a cart against its model.
 - [Concepts](./concepts.md): models, oracles, modes, and coverage.
 - [Test a web page with Playwright](./playwright.md).
-- [Cart example](../examples/property-testing-cart): a complete project, with a deliberate bug and its replay.
+- [Cart example](https://github.com/statelyai/test/tree/main/examples/property-testing-cart): a complete project, with a deliberate bug and its replay.
 - [API reference](./reference.md): every option.
 
 `@statelyai/test` was previously published as `@xstate/test`. See [Migrate from `@xstate/test`](./migration.md).
