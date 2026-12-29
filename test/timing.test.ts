@@ -206,6 +206,109 @@ describe('withTiming()', () => {
     await expect(timing.until(timing.wrap(fail, 'b')())).rejects.toThrow('503');
   });
 
+  it('waits for started work that needs real time', async () => {
+    const timing = await timingFor(3);
+    const slow = () =>
+      new Promise((resolve) => setTimeout(() => resolve('ok'), 100));
+    expect(await timing.call(slow, 'slow').finish()).toBe('ok');
+  });
+
+  it('keeps the hooks of a class session, and binds them to it', async () => {
+    class BrokenCounter {
+      #count = 0;
+      send() {}
+      read() {
+        return this.#count;
+      }
+    }
+    const failure = await caught(
+      propertyTest(notesMachine, {
+        seed: 1,
+        numRuns: 20,
+        events: { SAVE: fc.constant({}) },
+        sut: withTiming<any, any>({
+          create: () => new BrokenCounter(),
+          projectModel: (snapshot: any) => snapshot.context.latest
+        })
+      })
+    );
+    expect(failure).toBeInstanceOf(ModelTestFailureError);
+  });
+
+  it('releases wrapped calls that create() and send() await, and others on request', async () => {
+    const session = await withTiming<any, any>({
+      create: async ({ timing }) => {
+        const load = timing.wrap(async (value: string) => value, 'load');
+        const settings = await load('settings');
+        return {
+          send: () => load('sent'),
+          read: () => timing.until(load(settings)),
+          advance: async () => {
+            await timing.until(load('advance'));
+            return [];
+          },
+          settle: async () => void (await timing.until(load('settle')))
+        };
+      }
+    }).create({ seed: 5 } as any);
+    expect(await session.send({ type: 'X' }, {} as any)).toBe('sent');
+    expect(await session.advance!(10)).toEqual([]);
+    await session.settle!();
+    expect(await session.read!()).toBe('settings');
+  });
+
+  it('keeps counting down held calls when send() rejects', async () => {
+    for (let seed = 0; seed < 10; seed++) {
+      let ran = false;
+      const session = await withTiming<any, any>(
+        {
+          create: ({ timing }) => ({
+            send: (event: { type: string }) => {
+              if (event.type === 'REFUSED') throw new Error('refused');
+              timing.call(() => (ran = true), 'PUT');
+            }
+          })
+        },
+        { maxHold: 1 }
+      ).create({ seed } as any);
+      await session.send({ type: 'SAVE' }, {} as any);
+      await expect(
+        session.send({ type: 'REFUSED' }, {} as any)
+      ).rejects.toThrow('refused');
+      expect(ran).toBe(true);
+    }
+  });
+
+  it('does not release held calls for work that needs none', async () => {
+    for (let seed = 0; seed < 20; seed++) {
+      const timing = await timingFor(seed);
+      let ran = false;
+      timing.call(() => (ran = true), 'PUT');
+      for (let index = 0; index < 10; index++) {
+        await timing.until(Promise.resolve());
+      }
+      expect(ran).toBe(false);
+    }
+  });
+
+  it('keeps calls held while a hook other than send() takes a while', async () => {
+    for (let seed = 0; seed < 20; seed++) {
+      let ran = false;
+      const pause = () => new Promise<void>((done) => setTimeout(done, 2));
+      const session = await withTiming<any, any>(
+        {
+          create: ({ timing }) => {
+            timing.call(() => (ran = true), 'PUT');
+            return { send: () => {}, read: pause, settle: pause };
+          }
+        }
+      ).create({ seed } as any);
+      await session.settle!();
+      await session.read!();
+      expect(ran).toBe(false);
+    }
+  });
+
   it('explains a call that never finishes', async () => {
     let ticks = 0;
     const timing = await timingFor(3, () => ticks++);

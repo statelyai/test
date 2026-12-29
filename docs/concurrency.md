@@ -82,8 +82,11 @@ await propertyTest(documentMachine, {
 - `wrap(fn, label)` returns an async function whose calls may be held back
   before they run and again before their results arrive. Use it for `fetch` or
   a database client that the app calls itself.
-- `until(promise)` runs held calls until `promise` settles. The session's
-  `send()` is already run this way, so it can await wrapped calls.
+- `until(promise)` runs held calls until `promise` settles. `create()` and
+  `send()` are already run this way, so they can await wrapped calls. Other
+  session hooks, such as `advance()` and `settle()`, never release a held call.
+  If one has to wait for a wrapped call, await it with
+  `timing.until(...)`, or the hook waits forever.
 
 `withTiming(sut, options)` accepts:
 

@@ -1,13 +1,21 @@
 import type { EventObject, Snapshot } from 'xstate';
-import { hostSetImmediate, hostSetTimeout } from './engine/hostTimers.ts';
+import {
+  hostClearTimeout,
+  hostSetImmediate,
+  hostSetTimeout
+} from './engine/hostTimers.ts';
 import type {
   TestSut,
   TestSutContext,
   TestSutSession
 } from './engine/index.ts';
 
-/** How long {@link TestTiming.until} waits once nothing is held back. */
+/**
+ * How long {@link TestTiming.until} waits once nothing is held back: this many
+ * ticks and this much real time, whichever takes longer.
+ */
 const MAX_IDLE_TICKS = 1_000;
+const MAX_IDLE_MS = 1_000;
 
 /** @experimental */
 export interface TestTimingOptions {
@@ -109,7 +117,7 @@ class SeededTiming implements TestTiming {
   public readonly log: string[] = [];
   private held: HeldTask[] = [];
   private readonly counts = new Map<string, number>();
-  private readonly waiting = new Set<object>();
+  private readonly waiting = new Set<{ settling: boolean }>();
   private pumping: Promise<void> | undefined;
   private step = 0;
   private during = 'start';
@@ -160,7 +168,7 @@ class SeededTiming implements TestTiming {
 
   public readonly until = async <T>(promise: T | Promise<T>): Promise<T> => {
     const result = Promise.resolve(promise);
-    const waiter = {};
+    const waiter = { settling: true };
     this.waiting.add(waiter);
     const settled = result.then(
       () => void this.waiting.delete(waiter),
@@ -199,23 +207,51 @@ class SeededTiming implements TestTiming {
   }
 
   private async pump(): Promise<void> {
-    // Work that needs nothing released settles here.
-    await macrotask();
-    for (let turn = 0, idle = 0; this.waiting.size; turn++) {
-      const candidates = [...this.held].sort((a, b) => a.order - b.order);
-      if (!candidates.length && idle++ >= MAX_IDLE_TICKS) {
-        throw new Error(
-          `Timing waited ${MAX_IDLE_TICKS} ticks for a result with nothing left to release. If the system under test is on fake timers, pass \`tick\` to move them.`
+    const { tick } = this.options;
+    let idleTicks = 0;
+    let idleTimer: ReturnType<typeof setTimeout> | undefined;
+    let expired = false;
+    try {
+      for (let turn = 0; this.waiting.size; turn++) {
+        // Work that needs nothing released settles here, also when it starts
+        // while the pump is finishing for an earlier caller.
+        const waiters = [...this.waiting];
+        if (waiters.every((waiter) => waiter.settling)) {
+          for (const waiter of waiters) waiter.settling = false;
+          await macrotask();
+          turn = -1;
+          continue;
+        }
+        const candidates = [...this.held].sort((a, b) => a.order - b.order);
+        if (candidates.length) {
+          hostClearTimeout(idleTimer);
+          idleTimer = undefined;
+          expired = false;
+          idleTicks = 0;
+        } else {
+          // Started work may still need real time, such as an actual request.
+          idleTimer ??= hostSetTimeout(() => (expired = true), MAX_IDLE_MS);
+          const ticking = tick && idleTicks++ < MAX_IDLE_TICKS;
+          if (expired && !ticking) {
+            throw new Error(
+              `Timing waited ${MAX_IDLE_MS}ms for a result with nothing left to release.${tick ? '' : ' If the system under test is on fake timers, pass `tick` to move them.'}`
+            );
+          }
+          if (ticking) await tick();
+          await macrotask();
+          continue;
+        }
+        // One extra choice lets started work run on before anything else does.
+        const pick = Math.floor(
+          draw(this.seed, `step ${this.step} turn ${turn}`) *
+            (candidates.length + 1)
         );
+        if (candidates[pick]) this.release(candidates[pick]);
+        else await tick?.();
+        await macrotask();
       }
-      // One extra choice lets started work run on before anything else does.
-      const pick = Math.floor(
-        draw(this.seed, `step ${this.step} turn ${turn}`) *
-          (candidates.length + 1)
-      );
-      if (candidates[pick]) this.release(candidates[pick]);
-      else await this.options.tick?.();
-      await macrotask();
+    } finally {
+      hostClearTimeout(idleTimer);
     }
   }
 
@@ -280,30 +316,45 @@ export function withTiming<
 ): TestSut<TSnapshot, TEvent> {
   let failedLog: readonly string[] | undefined;
   return {
-    ...sut,
+    // Hooks are bound one by one, so a SUT or session may be a class instance.
+    projectModel: sut.projectModel?.bind(sut),
+    projectSut: sut.projectSut?.bind(sut),
+    accepted: sut.accepted?.bind(sut),
+    equivalent: sut.equivalent?.bind(sut),
+    agreement: sut.agreement,
     create: async (context) => {
       const timing = new SeededTiming(context.seed, options);
-      const session = await sut.create({ ...context, timing });
-      return {
-        ...session,
-        send: async (event, sendContext) => {
-          timing.beginStep(event.type);
-          const result = await timing.until(
-            session.send(event, sendContext) as Promise<unknown>
-          );
+      const step = async <T>(name: string, run: () => Promise<T>) => {
+        timing.beginStep(name);
+        try {
+          return await run();
+        } finally {
           await timing.endStep();
-          return result;
-        },
-        ...(session.advance
-          ? {
-              advance: async (milliseconds: number) => {
-                timing.beginStep(`advance ${milliseconds}ms`);
-                const events = await session.advance!(milliseconds);
-                await timing.endStep();
-                return events;
-              }
-            }
-          : {}),
+        }
+      };
+      // `create()` and `send()` may depend on held calls, so those are released
+      // while they run. The other hooks only observe the SUT or move its clock:
+      // releasing calls whenever one of them takes a moment would undo the
+      // delays. One that does wait for a held call uses `timing.until()`.
+      const session = await timing.until(sut.create({ ...context, timing }));
+      return {
+        send: (event, sendContext) =>
+          step(event.type, () =>
+            timing.until((async () => session.send(event, sendContext))())
+          ),
+        advance:
+          session.advance &&
+          ((milliseconds) =>
+            step(`advance ${milliseconds}ms`, async () =>
+              session.advance!(milliseconds)
+            )),
+        states: session.states,
+        receive: session.receive?.bind(session),
+        read: session.read?.bind(session),
+        settle: session.settle?.bind(session),
+        checkpoint: session.checkpoint?.bind(session),
+        stop: session.stop?.bind(session),
+        check: session.check?.bind(session),
         dispose: async (result) => {
           // The last failing attempt is the counterexample that gets reported.
           if (!result.passed) failedLog = [...timing.log];
