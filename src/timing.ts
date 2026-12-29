@@ -309,6 +309,14 @@ export function withTiming<
   options: TestTimingOptions = {}
 ): TestSut<TSnapshot, TEvent> {
   let failedLog: readonly string[] | undefined;
+  /** The run that has started and not ended yet. */
+  let current: SeededTiming | undefined;
+  // A run that timed out may never reach `dispose()`, so it is still current
+  // when the next one starts, or when the property is complete.
+  const saveTimedOutLog = () => {
+    if (current) failedLog = [...current.log];
+    current = undefined;
+  };
   return {
     // Hooks are bound one by one, so a SUT or session may be a class instance.
     projectModel: sut.projectModel?.bind(sut),
@@ -317,7 +325,9 @@ export function withTiming<
     equivalent: sut.equivalent?.bind(sut),
     agreement: sut.agreement,
     create: async (context) => {
+      saveTimedOutLog();
       const timing = new SeededTiming(context.seed, options);
+      current = timing;
       const step = async <T>(name: string, run: () => Promise<T>) => {
         timing.beginStep(name);
         try {
@@ -330,13 +340,14 @@ export function withTiming<
       // while they run. The other hooks only observe the SUT or move its clock:
       // releasing calls whenever one of them takes a moment would undo the
       // delays. One that does wait for a held call uses `timing.until()`.
-      const saveLog = () => {
-        failedLog = [...timing.log];
+      const end = (passed: boolean) => {
+        if (!passed) failedLog = [...timing.log];
+        if (current === timing) current = undefined;
       };
       const session = await timing
         .until((async () => sut.create({ ...context, timing }))())
         .catch((error: unknown) => {
-          saveLog();
+          end(false);
           throw error;
         });
       return {
@@ -359,13 +370,14 @@ export function withTiming<
         check: session.check?.bind(session),
         dispose: async (result) => {
           // The last failing attempt is the counterexample that gets reported.
-          if (!result.passed) saveLog();
+          end(result.passed);
           await session.dispose?.(result);
         }
       };
     },
     complete: async (result) => {
       const { failure } = result;
+      saveTimedOutLog();
       if (failure instanceof Error && failedLog?.length) {
         failure.message += `\n\nTiming of held calls:\n${failedLog
           .map((line) => `  ${line}`)

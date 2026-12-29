@@ -393,4 +393,32 @@ describe('withTiming()', () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(ticks).toBe(before);
   });
+
+  it.each(['create', 'send'])(
+    'reports that the clock stopped when %s() times out',
+    async (hook) => {
+      const stuck = (timing: TestTiming) =>
+        timing.call(() => new Promise<void>(() => {}), 'stuck').finish();
+      const failure = await caught(
+        propertyTest(notesMachine, {
+          seed: 1,
+          numRuns: 1,
+          timeout: 200,
+          endOnFailure: true,
+          events: { SAVE: fc.constant({}) },
+          sut: withTiming<any, any>(
+            {
+              create: async ({ timing }) => {
+                if (hook === 'create') await stuck(timing);
+                return { send: () => stuck(timing) };
+              }
+            },
+            { tick: () => {}, maxTicks: 20 }
+          )
+        } as any)
+      );
+      expect(failure!.message).toContain('stuck#1 released');
+      expect(failure!.message).toContain('still waiting after 20 ticks');
+    }
+  );
 });
