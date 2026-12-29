@@ -1,9 +1,5 @@
 import type { EventObject, Snapshot } from 'xstate';
-import {
-  hostClearTimeout,
-  hostSetImmediate,
-  hostSetTimeout
-} from './engine/hostTimers.ts';
+import { hostSetImmediate, hostSetTimeout } from './engine/hostTimers.ts';
 import type {
   TestSut,
   TestSutContext,
@@ -11,11 +7,10 @@ import type {
 } from './engine/index.ts';
 
 /**
- * How long {@link TestTiming.until} waits once nothing is held back: this many
- * ticks and this much real time, whichever takes longer.
+ * How many ticks in a row move a fake clock while nothing is held back. After
+ * that, the work must be waiting for something other than the clock.
  */
 const MAX_IDLE_TICKS = 1_000;
-const MAX_IDLE_MS = 1_000;
 
 /** @experimental */
 export interface TestTimingOptions {
@@ -120,6 +115,8 @@ class SeededTiming implements TestTiming {
   private readonly waiting = new Set<{ settling: boolean }>();
   private pumping: Promise<void> | undefined;
   private step = 0;
+  /** Resumes a pump that waits for something to change. */
+  private wake: () => void = () => {};
   private during = 'start';
 
   constructor(
@@ -170,10 +167,12 @@ class SeededTiming implements TestTiming {
     const result = Promise.resolve(promise);
     const waiter = { settling: true };
     this.waiting.add(waiter);
-    const settled = result.then(
-      () => void this.waiting.delete(waiter),
-      () => void this.waiting.delete(waiter)
-    );
+    this.wake();
+    const done = () => {
+      this.waiting.delete(waiter);
+      this.wake();
+    };
+    const settled = result.then(done, done);
     // Concurrent and nested callers share one pump, so only one place picks
     // what runs. The pump goes on until the last of them is done, so each one
     // stops waiting for it as soon as its own promise settles.
@@ -208,50 +207,39 @@ class SeededTiming implements TestTiming {
 
   private async pump(): Promise<void> {
     const { tick } = this.options;
+    // Counts seeded choices only. How often the loop goes round while started
+    // work takes real time varies between runs, so it must not affect them.
+    let choice = 0;
     let idleTicks = 0;
-    let idleTimer: ReturnType<typeof setTimeout> | undefined;
-    let expired = false;
-    try {
-      for (let turn = 0; this.waiting.size; turn++) {
-        // Work that needs nothing released settles here, also when it starts
-        // while the pump is finishing for an earlier caller.
-        const waiters = [...this.waiting];
-        if (waiters.every((waiter) => waiter.settling)) {
-          for (const waiter of waiters) waiter.settling = false;
-          await macrotask();
-          turn = -1;
-          continue;
-        }
+    while (this.waiting.size) {
+      // Work that needs nothing released settles here, also when it starts
+      // while the pump is finishing for an earlier caller.
+      const waiters = [...this.waiting];
+      if (waiters.every((waiter) => waiter.settling)) {
+        for (const waiter of waiters) waiter.settling = false;
+        choice = 0;
+        idleTicks = 0;
+        await macrotask();
+        continue;
+      }
+      if (this.held.length) {
+        idleTicks = 0;
         const candidates = [...this.held].sort((a, b) => a.order - b.order);
-        if (candidates.length) {
-          hostClearTimeout(idleTimer);
-          idleTimer = undefined;
-          expired = false;
-          idleTicks = 0;
-        } else {
-          // Started work may still need real time, such as an actual request.
-          idleTimer ??= hostSetTimeout(() => (expired = true), MAX_IDLE_MS);
-          const ticking = tick && idleTicks++ < MAX_IDLE_TICKS;
-          if (expired && !ticking) {
-            throw new Error(
-              `Timing waited ${MAX_IDLE_MS}ms for a result with nothing left to release.${tick ? '' : ' If the system under test is on fake timers, pass `tick` to move them.'}`
-            );
-          }
-          if (ticking) await tick();
-          await macrotask();
-          continue;
-        }
         // One extra choice lets started work run on before anything else does.
         const pick = Math.floor(
-          draw(this.seed, `step ${this.step} turn ${turn}`) *
+          draw(this.seed, `step ${this.step} choice ${choice++}`) *
             (candidates.length + 1)
         );
         if (candidates[pick]) this.release(candidates[pick]);
         else await tick?.();
-        await macrotask();
+      } else if (tick && idleTicks++ < MAX_IDLE_TICKS) {
+        await tick();
+      } else {
+        // Started work may take real time, such as an actual request. The
+        // test's own timeout bounds this wait, as for any other promise.
+        await new Promise<void>((resolve) => (this.wake = resolve));
       }
-    } finally {
-      hostClearTimeout(idleTimer);
+      await macrotask();
     }
   }
 
@@ -270,6 +258,7 @@ class SeededTiming implements TestTiming {
       release
     };
     this.held.push(task);
+    this.wake();
     this.note(`${name} waiting`);
     return { task, released };
   }

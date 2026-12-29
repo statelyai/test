@@ -309,11 +309,44 @@ describe('withTiming()', () => {
     }
   });
 
-  it('explains a call that never finishes', async () => {
+  it('waits as long as started work takes, without polling', async () => {
+    const timing = await timingFor(3);
+    const slow = () =>
+      new Promise((resolve) => setTimeout(() => resolve('ok'), 600));
+    const before = process.cpuUsage();
+    // Back to back, these take longer than either does alone.
+    expect(await timing.until(slow())).toBe('ok');
+    expect(await timing.until(slow())).toBe('ok');
+    const { user, system } = process.cpuUsage(before);
+    expect((user + system) / 1000).toBeLessThan(600);
+  });
+
+  it('picks the same order however long real work takes first', async () => {
+    const orderAfter = async (seed: number, ms: number) => {
+      const timing = await timingFor(seed, () => {});
+      const order: string[] = [];
+      const start = (name: string) =>
+        timing.wrap(async () => void order.push(name), name)();
+      await timing.until(
+        new Promise((resolve) => setTimeout(resolve, ms)).then(() =>
+          Promise.all(['a', 'b', 'c'].map(start))
+        )
+      );
+      return order.join('');
+    };
+    for (let seed = 0; seed < 10; seed++) {
+      expect(await orderAfter(seed, 9)).toBe(await orderAfter(seed, 2));
+    }
+  });
+
+  it('stops moving the clock for work that never finishes', async () => {
     let ticks = 0;
     const timing = await timingFor(3, () => ticks++);
-    const stuck = timing.call(() => new Promise(() => {}), 'stuck');
-    await expect(stuck.finish()).rejects.toThrow('nothing left to release');
+    void timing.call(() => new Promise(() => {}), 'stuck').finish();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const before = ticks;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(ticks).toBe(before);
     expect(ticks).toBeGreaterThan(0);
   });
 });

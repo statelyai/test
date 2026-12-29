@@ -94,7 +94,8 @@ await propertyTest(documentMachine, {
   back for.
 - `dropRatio` (default `0.5`): how often a lost call never runs.
 - `tick`: moves a SUT on fake timers while a step waits for a result, such as
-  `() => vi.advanceTimersByTimeAsync(1)`. The SUT's clock gets that far ahead of
+  `() => vi.advanceTimersByTimeAsync(1)`. Without it, a step that waits for a
+  fake timer hangs until the test times out. The SUT's clock gets that far ahead of
   the model's, so keep generated `advance` amounts well above a few
   milliseconds.
 
