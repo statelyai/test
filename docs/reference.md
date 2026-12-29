@@ -283,7 +283,7 @@ runner sends that event. Configure payload generation in the runner's
 | `checkpoint(label?)` | Handles a `checkpoint` command. |
 | `stop()` | Handles a `stop` command. |
 | `check()` | Runs after every stable step, after the comparison. Throws to fail the step with `SUT check failed after N steps`. |
-| `dispose({ passed, failure })` | Tears the session down at the end of the run. `failure` is the run's `ModelTestFailureError`, when an oracle failed. A run that exceeds `timeout` or `interruptAfterTimeLimit` is disposed right away, with `passed: false`, even if one of its hooks never settles. |
+| `dispose({ passed, failure })` | Tears the session down at the end of the run. `failure` is the run's `ModelTestFailureError`, when an oracle failed. A run that exceeds `timeout` or `interruptAfterTimeLimit` is disposed right away, with `passed: false`, even if one of its hooks never settles. A `dispose` that was already running at that point keeps the result it was given. |
 
 `reference` has the same structure: `create()` returns
 `{ transition(event), read(), stop?, dispose? }`, and `projectModel` is
