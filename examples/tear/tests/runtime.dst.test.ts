@@ -86,6 +86,25 @@ test('waits for async work before comparing', async () => {
   });
 });
 
+test('keeps the methods of a class session', async () => {
+  class Session {
+    #count = 0;
+    send() {
+      setTimeout(() => this.#count++, 0);
+    }
+    read() {
+      return this.#count;
+    }
+  }
+  await propertyTest(counter, {
+    ...options,
+    sut: withTearSut({
+      create: () => new Session(),
+      projectModel: (snapshot) => snapshot.context.count
+    })
+  });
+});
+
 test('replays a failure that depends on Math.random()', async () => {
   const sut = withTearSut(
     createSut(counter, {

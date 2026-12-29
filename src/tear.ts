@@ -22,6 +22,7 @@ import {
   type TestAction
 } from '@anomaly/tear/mbt';
 import {
+  getMicrosteps,
   initialTransition,
   isUnhandled,
   transition,
@@ -48,6 +49,23 @@ const MAX_TIMERS_PER_MOVE = 10_000;
 
 // ------------------------------------------------- Stately Test runs the test
 
+/** A plain copy of an object, inherited members included, with bound methods. */
+function bound<T extends object>(target: T): T {
+  const copy: Record<string, unknown> = {};
+  for (
+    let owner: object = target;
+    owner && owner !== Object.prototype;
+    owner = Object.getPrototypeOf(owner)
+  ) {
+    for (const key of Object.getOwnPropertyNames(owner)) {
+      if (key === 'constructor' || Object.hasOwn(copy, key)) continue;
+      const value = Reflect.get(target, key);
+      copy[key] = typeof value === 'function' ? value.bind(target) : value;
+    }
+  }
+  return copy as T;
+}
+
 /**
  * Runs a system under test on tear's virtual clock and seeded randomness.
  *
@@ -63,7 +81,7 @@ export function withTearSut<
   TEvent extends EventObject
 >(sut: TestSut<TSnapshot, TEvent>): TestSut<TSnapshot, TEvent> {
   return {
-    ...sut,
+    ...bound(sut),
     create: async (context) => {
       // Loaded here so that `tear test` files, which bring their own runtime,
       // never load this one.
@@ -77,7 +95,7 @@ export function withTearSut<
       reset();
       const session = await sut.create(context);
       return {
-        ...session,
+        ...bound(session),
         settle: async () => {
           await dst.advanceMs(0);
           await session.settle?.();
@@ -109,16 +127,20 @@ interface ModelState {
   readonly snapshot: AnyMachineSnapshot;
   readonly now: number;
   readonly started: ReadonlyMap<LogicalTimer, number>;
+  /** Units of `now` and `started` in a millisecond. */
+  readonly perMs: number;
 }
 
 function toState(
   snapshot: AnyMachineSnapshot,
   now: number,
+  perMs: number,
   previous?: ModelState
 ): ModelState {
   return {
     snapshot,
     now,
+    perMs,
     // A timer keeps its identity for as long as it is pending.
     started: new Map(
       snapshot.timers.map((timer) => [
@@ -132,12 +154,13 @@ function toState(
 function getInitialState(
   machine: AnyStateMachine,
   input: unknown,
-  now: number
+  now: number,
+  perMs = 1
 ): ModelState {
   const [snapshot] = (initialTransition as any)(machine, input) as [
     AnyMachineSnapshot
   ];
-  return toState(snapshot, now);
+  return toState(snapshot, now, perMs);
 }
 
 /** Applies an event; `handled` is whether the machine had a transition for it. */
@@ -150,31 +173,48 @@ function send(
   return isUnhandled(state.snapshot, result)
     ? { state, handled: false }
     : {
-        state: toState(result[0] as AnyMachineSnapshot, state.now, state),
+        state: toState(
+          result[0] as AnyMachineSnapshot,
+          state.now,
+          state.perMs,
+          state
+        ),
         handled: true
       };
 }
 
-function fire(
-  machine: AnyStateMachine,
-  state: ModelState,
-  timer: LogicalTimer
-): ModelState {
+function getTimerEvent(timer: LogicalTimer): EventObject {
   const key =
     timer.id !== undefined
       ? { id: timer.id }
       : timer.seq !== undefined
         ? { seq: timer.seq }
         : { event: timer.event };
-  return send(machine, state, {
+  return {
     type: 'xstate.timer',
     ...key,
     occurrence: timer.occurrence
-  } as unknown as EventObject).state;
+  } as unknown as EventObject;
 }
 
+const fire = (
+  machine: AnyStateMachine,
+  state: ModelState,
+  timer: LogicalTimer
+): ModelState => send(machine, state, getTimerEvent(timer)).state;
+
+/** Whether the machine takes a transition when the timer fires. */
+const takesTransition = (
+  machine: AnyStateMachine,
+  state: ModelState,
+  timer: LogicalTimer
+) =>
+  getMicrosteps(machine, state.snapshot, getTimerEvent(timer)).some(
+    ([, , transitions]) => transitions.length > 0
+  );
+
 const dueAt = (state: ModelState, timer: LogicalTimer) =>
-  state.started.get(timer)! + timer.delay;
+  state.started.get(timer)! + timer.delay * state.perMs;
 
 /** The pending timer due first; the one scheduled first on a tie. */
 function getNextTimer(state: ModelState): LogicalTimer | undefined {
@@ -212,7 +252,12 @@ function advanceTo(
 /** Everything a later step can depend on. */
 const stateKey = (state: ModelState) => [
   snapshotKey(state.snapshot),
-  state.snapshot.timers.map((timer) => [timer.event, dueAt(state, timer)])
+  state.snapshot.timers.map((timer) => [
+    timer.id,
+    timer.type,
+    timer.event,
+    dueAt(state, timer)
+  ])
 ];
 
 function addDistinct(states: ModelState[], state: ModelState) {
@@ -260,9 +305,11 @@ type TearEvent<TMachine extends AnyStateMachine> = EventFromLogic<TMachine> &
 
 /** One trial's model. */
 interface Trial {
+  /** tear's clock when the trial started. */
+  readonly epochNs: bigint;
   /** Every state the machine can be in, given what the app has shown. */
   states: readonly ModelState[];
-  /** The step being run: what was sent to the app, and when. */
+  /** The step being run: what was sent, and when, in ns since the start. */
   sent?: { readonly at: number; readonly events: EventObject[] };
 }
 
@@ -372,7 +419,23 @@ export function machineTest<
       return payloads.map((payload) => ({ ...payload, type }) as TEvent);
     });
 
-  const toMs = (ns: bigint) => Number(ns / 1_000_000n);
+  /** Every event the cases offer in some state the app may be in, once. */
+  const getPossibleEvents = (states: readonly ModelState[]): TEvent[] => {
+    const events: TEvent[] = [];
+    for (const state of states) {
+      if (state.snapshot.status !== 'active') continue;
+      const known = [...events];
+      for (const event of getEvents(state)) {
+        if (!known.some((other) => defaultEquivalent(other, event))) {
+          events.push(event);
+        }
+      }
+    }
+    return events;
+  };
+
+  const getLabel = ({ snapshot: { value } }: ModelState) =>
+    typeof value === 'string' ? value : format(value);
   type Hosts = AppHosts<TMachine, TObservation>;
   const observe = (snapshots: SnapshotsOf<Hosts>) =>
     (snapshots as { readonly app: TObservation }).app;
@@ -391,7 +454,7 @@ export function machineTest<
         return [];
       }
       return [
-        ...getEvents(states[0]).map((event) =>
+        ...getPossibleEvents(states).map((event) =>
           choice<TestAction>(
             { app: event },
             states.some((state) => send(machine, state, event).handled) ? 8 : 1
@@ -408,18 +471,20 @@ export function machineTest<
       const event = action.app as TEvent;
       const trial = trials.get(w)!;
       // A round's events are all sent before the clock moves.
-      trial.sent ??= { at: toMs(w.nowNs), events: [] };
+      trial.sent ??= { at: Number(w.nowNs - trial.epochNs), events: [] };
       trial.sent.events.push(event);
       w.hosts.app.send(event as ActionOf<Hosts['app']>);
     },
     check(w) {
-      const now = toMs(w.nowNs);
       let trial = trials.get(w);
       if (!trial) {
-        trial = { states: [getInitialState(machine, options.input, now)] };
+        trial = {
+          epochNs: w.nowNs,
+          states: [getInitialState(machine, options.input, 0, 1_000_000)]
+        };
         trials.set(w, trial);
       }
-      const states = step(trial, now);
+      const states = step(trial, Number(w.nowNs - trial.epochNs));
       const observed = observe(w.snapshots);
       // Only a state that shows what the app shows can be the real one.
       trial.states = states.filter((state) =>
@@ -433,10 +498,8 @@ export function machineTest<
           .map((state) => format(project(state)))
           .join(' or ')}`
       );
-      if (trial.states.length === 1) {
-        const { value } = trial.states[0].snapshot;
-        w.collect(typeof value === 'string' ? value : format(value));
-      }
+      const [label, ...others] = new Set(trial.states.map(getLabel));
+      if (!others.length) w.collect(label);
     }
   });
 }
@@ -525,24 +588,28 @@ export function checkLog<
     );
     throw new Error('unreachable');
   };
-  const failWhenOverdue = (state: ModelState, at: number, index: number) => {
-    const timer = getNextTimer(state);
-    if (timer && dueAt(state, timer) < at) {
-      fail(
-        index,
-        `"${formatEventForTrace(timer.event)}" was due at ${dueAt(state, timer)} and is not in the log by ${at}, in ${formatState(state)}`
-      );
+  /** Moves to `at`. Only a timer that changes nothing may be missing. */
+  const moveTo = (from: ModelState, at: number, index: number): ModelState => {
+    let state = from;
+    let timer = getNextTimer(state);
+    while (timer && dueAt(state, timer) < at) {
+      if (takesTransition(machine, state, timer)) {
+        fail(
+          index,
+          `"${formatEventForTrace(timer.event)}" was due at ${dueAt(state, timer)} and is not in the log by ${at}, in ${formatState(state)}`
+        );
+      }
+      state = fire(machine, state, timer);
+      timer = getNextTimer(state);
     }
+    return { ...state, now: at };
   };
 
   const start =
     options.startedAt ?? (time && log.length ? time(log[0]) : (now ?? 0));
   let state = getInitialState(machine, options.input, start);
   log.forEach((entry, index) => {
-    if (time) {
-      failWhenOverdue(state, time(entry), index);
-      state = { ...state, now: time(entry) };
-    }
+    if (time) state = moveTo(state, time(entry), index);
     const step = options.toStep
       ? options.toStep(entry, index)
       : (entry as unknown as TearEvent<TMachine>);
@@ -568,6 +635,12 @@ export function checkLog<
           `entry ${index + 1}: the transition after ${step.after} fired at ${state.now}, and is due at ${dueAt(state, timer)}`
         );
       }
+      if (!takesTransition(machine, state, timer)) {
+        fail(
+          index,
+          `entry ${index + 1}: the machine takes no transition after ${step.after} in ${formatState(state)}`
+        );
+      }
       state = fire(machine, state, timer);
       return;
     }
@@ -580,7 +653,7 @@ export function checkLog<
     }
     state = result.state;
   });
-  if (now !== undefined) failWhenOverdue(state, now, log.length - 1);
+  if (now !== undefined) state = moveTo(state, now, log.length - 1);
   if (projectModel) {
     const expected = toJSON(
       projectModel(state.snapshot as SnapshotFrom<TMachine>)

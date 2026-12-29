@@ -122,6 +122,51 @@ describe('checkLog()', () => {
     );
   });
 
+  describe('with a delayed transition the machine can decline', () => {
+    const conditional = createMachine({
+      id: 'conditional',
+      schemas: {
+        context: types<{ ready: boolean }>(),
+        input: types<{ ready: boolean }>(),
+        events: { NOTE: types<{}>() }
+      },
+      context: ({ input }) => input,
+      initial: 'waiting',
+      states: {
+        waiting: {
+          on: { NOTE: {} },
+          after: {
+            300: ({ context }) =>
+              context.ready ? { target: 'done' } : undefined
+          }
+        },
+        done: {}
+      }
+    });
+    const options = (ready: boolean) => ({
+      input: { ready },
+      toStep: (entry: { at: number; note?: true }) =>
+        entry.note ? { type: 'NOTE' as const } : { after: 300 },
+      time: (entry: { at: number }) => entry.at,
+      startedAt: 0
+    });
+
+    it('rejects a log that says it happened', () => {
+      checkLog(conditional, [{ at: 300 }], options(true));
+      expect(() =>
+        checkLog(conditional, [{ at: 300 }], options(false))
+      ).toThrow(/entry 1: the machine takes no transition after 300 in/);
+    });
+
+    it('does not call it overdue when it is not in the log', () => {
+      const log = [{ at: 400, note: true as const }];
+      checkLog(conditional, log, { ...options(false), now: 500 });
+      expect(() => checkLog(conditional, log, options(true))).toThrow(
+        /was due at 300/
+      );
+    });
+  });
+
   it('refuses options that check nothing on their own', () => {
     expect(() => checkLog(saver, log, { toStep, observed: 'clean' })).toThrow(
       /pass `observed` and `projectModel` together/
@@ -147,7 +192,7 @@ describe('machineTest()', () => {
     const world = {
       snapshots: { app: shows },
       get nowNs() {
-        return BigInt(now) * 1_000_000n;
+        return BigInt(Math.round(now * 1_000_000));
       },
       hosts: { app: { send: (event: unknown) => sent.push(event) } },
       env: { advance: (ms: number) => (now += ms) },
@@ -248,6 +293,133 @@ describe('machineTest()', () => {
       /the machine allows "b\+"/
     );
     expect(() => start().run(round, 'ab')).toThrow(/"a" or "b"|"b" or "a"/);
+  });
+
+  describe('after a round that leaves several possible states', () => {
+    // Both orders show `ready`; `last` stays hidden.
+    const hidden = createMachine({
+      id: 'hidden',
+      schemas: {
+        context: types<{ last: string }>(),
+        events: { A: types<{}>(), B: types<{}>(), USE: types<{ of: string }>() }
+      },
+      context: { last: '' },
+      initial: 'idle',
+      states: {
+        idle: {
+          on: {
+            A: { target: 'ready', context: { last: 'A' } },
+            B: { target: 'ready', context: { last: 'B' } }
+          }
+        },
+        ready: {
+          on: {
+            A: { context: { last: 'A' } },
+            B: { context: { last: 'B' } },
+            USE: {}
+          }
+        }
+      }
+    });
+    const afterRound = () => {
+      const trial = drive(
+        machineTest(hidden, {
+          id: 'hidden',
+          host: app,
+          cases: {
+            A: [{}],
+            USE: ({ context }) => (context.last ? [{ of: context.last }] : [])
+          },
+          concurrency: 2,
+          projectModel: (snapshot) => snapshot.value
+        }),
+        'idle'
+      );
+      trial.run([{ app: { type: 'A' } }, { app: { type: 'B' } }], 'ready');
+      return trial;
+    };
+
+    it('offers the events of each of them, once', () => {
+      const events = afterRound()
+        .choices()
+        .map(([action]: any) => action.app);
+      expect(events).toHaveLength(3);
+      expect(events).toEqual(
+        expect.arrayContaining([
+          { type: 'A' },
+          { type: 'USE', of: 'A' },
+          { type: 'USE', of: 'B' }
+        ])
+      );
+    });
+
+    it('counts the state value they share as covered', () => {
+      expect(afterRound().labels).toEqual(['idle', 'ready']);
+    });
+  });
+
+  it('keeps timers with different ids apart after a round', () => {
+    const timers = createMachine({
+      id: 'timers',
+      schemas: {
+        context: types<{ ticks: number }>(),
+        events: {
+          A: types<{}>(),
+          B: types<{}>(),
+          CANCEL_A: types<{}>(),
+          TICK: types<{}>()
+        }
+      },
+      context: { ticks: 0 },
+      on: {
+        A: (_, enq) => {
+          enq.cancel('b');
+          enq.raise({ type: 'TICK' }, { id: 'a', delay: 100 });
+        },
+        B: (_, enq) => {
+          enq.cancel('a');
+          enq.raise({ type: 'TICK' }, { id: 'b', delay: 100 });
+        },
+        CANCEL_A: (_, enq) => {
+          enq.cancel('a');
+        },
+        TICK: ({ context }) => ({ context: { ticks: context.ticks + 1 } })
+      }
+    });
+    // The app may have handled the round in either order.
+    for (const ticks of [0, 1]) {
+      const trial = drive(
+        machineTest(timers, {
+          id: 'timers',
+          host: app,
+          cases: {},
+          advance: [100],
+          concurrency: 2,
+          projectModel: (snapshot) => snapshot.context.ticks
+        }),
+        0
+      );
+      trial.run([{ app: { type: 'A' } }, { app: { type: 'B' } }], 0);
+      trial.run([{ app: { type: 'CANCEL_A' } }], 0);
+      trial.run([advance(100)], ticks);
+    }
+  });
+
+  it('keeps fractions of a millisecond', () => {
+    const trial = drive(
+      machineTest(saver, {
+        id: 'saver',
+        host: app,
+        cases: { EDIT: [{}] },
+        advance: [0.75],
+        projectModel: (snapshot) => snapshot.value
+      }),
+      'clean'
+    );
+    trial.run([advance(0.75)], 'clean');
+    trial.run([{ app: { type: 'EDIT' } }], 'dirty');
+    trial.run([advance(299.5)], 'dirty');
+    trial.run([advance(0.5)], 'saving');
   });
 
   it('offers nothing once the machine is done', () => {
