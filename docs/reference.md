@@ -88,7 +88,7 @@ Needs `@anomaly/tear`. See [Test with tear](./tear.md).
 | `toStep(entry, index)` | the entry | An event, `{ after }` for a delayed transition that fired, or `undefined` to skip the entry. |
 | `time(entry)` | none | When the entry was logged, in milliseconds. Delayed transitions must then be logged exactly when they are due. |
 | `now` | none | The time now. Fails when a delayed transition is overdue. Needs `time`. |
-| `startedAt` | the first entry's time | When the app started. |
+| `startedAt` | the first entry's time, or `now` when the log is empty | When the app started. Pass it to check delays of the initial state: without it, one that is overdue can pass. |
 | `observed`, `projectModel` | none | What the app shows now, and the model's side of the comparison. |
 | `input` | none | The machine's input. |
 | `name` | the machine's id | Names the failure. |

@@ -197,6 +197,59 @@ describe('checkLog()', () => {
     );
   });
 
+  describe('with timers of different delays due at once', () => {
+    // `first` and `second` are both due at 300, and were scheduled in that order.
+    const race = createMachine({
+      id: 'race',
+      schemas: {
+        context: types<{ ready: boolean }>(),
+        input: types<{ ready: boolean }>()
+      },
+      context: ({ input }) => input,
+      initial: 'waiting',
+      states: {
+        waiting: {
+          type: 'parallel',
+          states: {
+            a: {
+              after: {
+                first: ({ context }) =>
+                  context.ready ? { target: '#race.aWon' } : undefined
+              }
+            },
+            b: { after: { second: { target: '#race.bWon' } } }
+          }
+        },
+        aWon: {},
+        bWon: {}
+      },
+      delays: { first: 300, second: 300 }
+    });
+    const options = (ready: boolean) => ({
+      input: { ready },
+      toStep: (entry: { at: number; after: string }) => ({
+        after: entry.after
+      }),
+      time: (entry: { at: number }) => entry.at,
+      startedAt: 0,
+      now: 400,
+      projectModel: (snapshot: { value: unknown }) => snapshot.value
+    });
+    const first = { at: 300, after: 'first' };
+    const second = { at: 300, after: 'second' };
+
+    it('rejects one that an earlier-scheduled one would have cancelled', () => {
+      checkLog(race, [first], { ...options(true), observed: 'aWon' });
+      expect(() =>
+        checkLog(race, [second], { ...options(true), observed: 'bWon' })
+      ).toThrow(/entry 1: .*first.* is due first/);
+    });
+
+    it('accepts one when the machine declines the earlier-scheduled one', () => {
+      checkLog(race, [second], { ...options(false), observed: 'bWon' });
+    });
+  });
+
   it('refuses options that check nothing on their own', () => {
     expect(() => checkLog(saver, log, { toStep, observed: 'clean' })).toThrow(
       /pass `observed` and `projectModel` together/

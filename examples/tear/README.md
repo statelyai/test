@@ -21,6 +21,7 @@ pnpm test
 | `tests/autosave.dst.test.ts` | `withTearSut()`: `propertyTest()` runs the test on tear's clock. |
 | `tests/autosave.tear.ts` | `machineTest()`: tear runs the test, and the machine judges the app. |
 | `tests/notes.system.ts` | `checkLog()`: two tabs and a server on tear's simulated network. |
+| `tests/notes.dst.test.ts` | What the assertion in `notes.system.ts` compares. |
 | `tests/runtime.dst.test.ts` | What `withTearSut()` does for each run. |
 | `tests/planted-bugs.mjs` | Runs the tear tests with each bug and checks they find it. |
 

@@ -74,6 +74,6 @@ export function createAutosave(options: {
   return {
     edit,
     read: () => ({ status, text: note.text }),
-    history: () => ({ startedAt, log: [...log], note })
+    history: () => ({ startedAt, log: [...log] })
   };
 }

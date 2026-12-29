@@ -1,4 +1,5 @@
 /** What `withTearSut()` does for each run: the seed, the clock, and errors. */
+import { dst } from '@anomaly/tear/dst';
 import { expect, test } from 'bun:test';
 import * as fc from 'fast-check';
 import {
@@ -166,4 +167,60 @@ test('reports an error thrown in a timer as a failure that replays', async () =>
   expect(
     await failureOf(replayTest(counter, failure.fixture, { sut }))
   ).toBeInstanceOf(ModelTestFailureError);
+});
+
+test('drops the timers of a run whose create() fails', async () => {
+  const sut = withTearSut({
+    create: async () => {
+      setTimeout(() => {}, 1000);
+      throw new Error('no connection');
+    }
+  });
+  const error = await failureOf(
+    Promise.resolve(sut.create({ seed: 1 } as any))
+  );
+  expect(error.message).toBe('no connection');
+  expect(dst.pendingTimerCount()).toBe(0);
+});
+
+test('drops the timers of a run whose dispose() fails', async () => {
+  const sut = withTearSut({
+    create: () => ({
+      send: () => {
+        setTimeout(() => {}, 1000);
+      },
+      dispose: async () => {
+        throw new Error('still open');
+      }
+    })
+  });
+  const session = await sut.create({ seed: 1 } as any);
+  await session.send!({ type: 'INC' }, undefined as any);
+  const error = await failureOf(
+    Promise.resolve(session.dispose!({ passed: true } as any))
+  );
+  expect(error.message).toBe('still open');
+  expect(dst.pendingTimerCount()).toBe(0);
+});
+
+test('keeps the error of a hook when the app left another behind', async () => {
+  const fail = async (): Promise<never> => {
+    setImmediate(() => {
+      throw new Error('left behind');
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    throw new Error('from the hook');
+  };
+  const context = { seed: 1 } as any;
+  const created = await failureOf(
+    Promise.resolve(withTearSut({ create: fail }).create(context))
+  );
+  expect(created.message).toBe('from the hook');
+  const session = await withTearSut({
+    create: () => ({ send: () => {}, dispose: fail })
+  }).create(context);
+  const disposed = await failureOf(
+    Promise.resolve(session.dispose!({ passed: true } as any))
+  );
+  expect(disposed.message).toBe('from the hook');
 });

@@ -110,8 +110,24 @@ export function withTearSut<
         );
       }
       const reset = () => dst.configure({ seed: BigInt(context.seed) });
+      // Drops the run's timers, so tear doesn't report them as leaked. It
+      // throws an error the app left behind, which must not hide the failure
+      // of a run that already failed.
+      const cleanUp = (passed: boolean) => {
+        try {
+          reset();
+        } catch (error) {
+          if (passed) throw error;
+        }
+      };
       reset();
-      const session = await sut.create(context);
+      let session: TestSutSession<TSnapshot, TEvent>;
+      try {
+        session = await sut.create(context);
+      } catch (error) {
+        cleanUp(false);
+        throw error;
+      }
       return {
         ...bound(session, sessionMembers),
         settle: async () => {
@@ -123,14 +139,12 @@ export function withTearSut<
           return (await session.advance?.(milliseconds)) ?? [];
         },
         dispose: async (result) => {
-          await session.dispose?.(result);
+          let disposed = false;
           try {
-            // Drops the run's timers, so tear doesn't report them as leaked.
-            // It throws an error the app left behind, which must not hide the
-            // failure of a run that already failed.
-            reset();
-          } catch (error) {
-            if (result.passed) throw error;
+            await session.dispose?.(result);
+            disposed = true;
+          } finally {
+            cleanUp(result.passed && disposed);
           }
         }
       };
@@ -556,7 +570,11 @@ export interface CheckLogOptions<
    * and was never logged fails the check.
    */
   readonly now?: number;
-  /** When the app started, in milliseconds. Defaults to the first entry's time. */
+  /**
+   * When the app started, in milliseconds. Defaults to the first entry's time,
+   * or to `now` when the log is empty. Pass it to check delays of the initial
+   * state.
+   */
   readonly startedAt?: number;
   /** What the app shows now. Compared with `projectModel` after the last entry. */
   readonly observed?: TObservation;
@@ -644,27 +662,38 @@ export function checkLog<
           `entry ${index + 1}: no transition after ${step.after} is pending in ${formatState(state)}`
         );
       }
-      // Several can be due at once. The machine may decline some of them.
-      const due = time
-        ? pending.filter((timer) => dueAt(state, timer) === state.now)
-        : pending;
-      if (!due.length) {
+      if (time && !pending.some((timer) => dueAt(state, timer) === state.now)) {
         fail(
           index,
           `entry ${index + 1}: the transition after ${step.after} fired at ${state.now}, and is due at ${dueAt(state, pending[0])}`
         );
       }
-      const at = due.findIndex((timer) =>
+      // With times, every timer due now fires, in the order they were
+      // scheduled, until the machine takes a transition for one of them.
+      const candidates = time
+        ? state.snapshot.timers.filter(
+            (timer) => dueAt(state, timer) === state.now
+          )
+        : pending;
+      const fired = candidates.find((timer) =>
         takesTransition(machine, state, timer)
       );
-      if (at < 0) {
-        fail(
+      if (!fired) {
+        return fail(
           index,
           `entry ${index + 1}: the machine takes no transition after ${step.after} in ${formatState(state)}`
         );
       }
-      // With times, the ones declined before it have fired too.
-      for (const timer of time ? due.slice(0, at + 1) : [due[at]]) {
+      if (!pending.includes(fired)) {
+        fail(
+          index,
+          `entry ${index + 1}: the transition after ${step.after} fired at ${state.now}, but "${formatEventForTrace(fired.event)}" is due first in ${formatState(state)}`
+        );
+      }
+      // The ones declined before it have fired too.
+      for (const timer of time
+        ? candidates.slice(0, candidates.indexOf(fired) + 1)
+        : [fired]) {
         state = fire(machine, state, timer);
       }
       return;

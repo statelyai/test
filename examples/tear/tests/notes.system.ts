@@ -44,7 +44,19 @@ interface TabSnapshot {
   shown: ReturnType<typeof projectModel>;
   startedAt: number;
   log: LogEntry[];
-  note: Note;
+}
+
+/** When the newest edit that the tab saved was made. */
+function getNewestSave(log: LogEntry[]) {
+  let edited = -Infinity;
+  let sent = -Infinity;
+  let saved = -Infinity;
+  for (const entry of log) {
+    if (entry.type === 'EDIT') edited = entry.at;
+    if (entry.type === 'SAVE_STARTED') sent = edited;
+    if (entry.type === 'SAVE_OK') saved = sent;
+  }
+  return saved;
 }
 
 const tabs = ['tabA', 'tabB'] as const;
@@ -85,8 +97,7 @@ export default test<TestAction>({
       });
     });
     // What no single tab's machine can say: the newest saved edit wins.
-    const saved = snapshots.filter(({ shown }) => shown.status === 'saved');
-    const newest = Math.max(...saved.map(({ note }) => note.editedAt));
+    const newest = Math.max(...snapshots.map(({ log }) => getNewestSave(log)));
     const stored = w.snapshots.server as Note;
     assert(
       newest <= stored.editedAt,
