@@ -85,6 +85,7 @@ Subpath entrypoints:
 | `target` | none | `(context) => number`, recorded on every stable step for targeted search. |
 | `collect` | none | `(trace, { passed, runIndex })`, called after every run. |
 | `expectLabels` | none | `{ [label]: { min?, minCount? } }`. Fails the campaign when a label is too rare. |
+| `inspect` | none | Shows the model's steps in a live inspector. An `inspect` callback, or `{ inspector, stepDelay? }`. See [Watch a test run live](./watch.md). |
 | `drain` | `{ maxSteps: 10 }` | How a run ends while a temporal property or a lagging SUT is still waiting. See [Finish a run before deciding](./temporal-properties.md#finish-a-run-before-deciding). `false` decides at the last generated step. |
 
 The `invariant`, `temporal`, and `target` functions receive a

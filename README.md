@@ -98,6 +98,7 @@ You didn't write a test for removing the last item, but it finds the bug and red
 - [Walk every path](https://stately.ai/docs/packages/test/quick-start#walk-the-state-graph-with-testpaths) through a model, or generate random sequences.
 - [Test a web page](https://stately.ai/docs/packages/test/playwright) with Playwright.
 - [Replay failures](https://stately.ai/docs/packages/test/failures) from JSON, and run saved ones first.
+- [Watch a test run live](https://stately.ai/docs/packages/test/watch) in the Stately inspector.
 - [Require coverage](https://stately.ai/docs/packages/test/coverage) of states and transitions in CI.
 - [Find race conditions](https://stately.ai/docs/packages/test/concurrency) with concurrent events.
 - [Control time and randomness](https://stately.ai/docs/packages/test/deterministic-simulation-testing) so timing bugs reproduce.

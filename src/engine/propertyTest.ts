@@ -64,6 +64,11 @@ import {
 import { formatTestStatistics } from './report.ts';
 import { implicitInputTypes, SutReceiver } from './receive.ts';
 import { hostSetImmediate, hostSetTimeout } from './hostTimers.ts';
+import {
+  ModelInspector,
+  type TestInspector,
+  type TestInspectOptions
+} from './inspect.ts';
 import { createSeededRng, fnv1a, getAllOwnEvents } from './utils.ts';
 import type { StatePath } from 'xstate/graph';
 
@@ -72,6 +77,7 @@ export type {
   TestCoverageDimension,
   TestExplorationBounds
 } from './coverage.ts';
+export type { TestInspector, TestInspectOptions } from './inspect.ts';
 
 /** @experimental */
 export interface PropertyGeneratorKind {
@@ -1481,6 +1487,7 @@ interface DrainedTransition<TSnapshot extends Snapshot<unknown>> {
   readonly event: EventObject;
   readonly snapshot: TSnapshot;
   readonly effects: readonly unknown[];
+  readonly microsteps: readonly AnyTransitionDefinition[];
   readonly transitionIds: readonly string[];
 }
 
@@ -1769,6 +1776,7 @@ class PropertyExecutionEngine<
         event: inspected.event,
         snapshot: inspected.snapshot as TSnapshot,
         effects: inspected.actions,
+        microsteps: inspected.microsteps,
         // Only the tested actor's own transitions are part of its coverage.
         transitionIds: isRoot
           ? recordPropertyTransitions(
@@ -2027,6 +2035,20 @@ export class PropertyScenarioRunner<
     this.targetFunction = targetFunction;
   }
 
+  private inspector: ModelInspector | undefined;
+
+  /** Shows this run's steps to an inspector. See the `inspect` option. */
+  public setInspector(inspector: ModelInspector | undefined): void {
+    this.inspector = inspector;
+  }
+
+  /** Shows this run as failed, whatever it still does. */
+  public async failInspection(failure: Error): Promise<void> {
+    const { inspector } = this;
+    this.inspector = undefined;
+    await inspector?.end({ passed: false, snapshot: this.snapshot, failure });
+  }
+
   /** Outcomes observed while the executed run was alive. */
   private executionOutcomes: readonly TestOutcomeRecord[] | undefined;
 
@@ -2089,6 +2111,7 @@ export class PropertyScenarioRunner<
     );
     let initialSnapshot = snapshot;
     let initialEffects = effects;
+    let drained: readonly DrainedTransition<TSnapshot>[] = [];
     if (this.executionConfig?.mode === 'executed') {
       // The pure initial transition above is only used to attribute initial
       // transition coverage: the `xstate.init` inspection event
@@ -2109,7 +2132,7 @@ export class PropertyScenarioRunner<
       await this.execution.drain();
       // Initial-transition coverage is already attributed above; the drained
       // entries below cover anything the actor did on its own while starting.
-      this.execution.consume(this.coverage);
+      drained = this.execution.consume(this.coverage);
       initialSnapshot = this.execution.getSnapshot();
       initialEffects = [];
     }
@@ -2118,6 +2141,9 @@ export class PropertyScenarioRunner<
     this.initialEffects = initialEffects;
     this.started = true;
     this.recordSnapshot(initialSnapshot);
+    const [first, ...rest] = drained.filter(({ source }) => source === 'root');
+    this.inspector?.start(first?.snapshot ?? initialSnapshot, selected);
+    this.showDrained(rest);
     const context = {
       logic: this.logic,
       input: this.input,
@@ -3161,6 +3187,7 @@ export class PropertyScenarioRunner<
     this.timeline.push(entry);
     this.markPendingActors(entry);
     this.pushActorEntries(previousSnapshot, drained);
+    this.showDrained(drained);
     const observation = await this.checkStable(
       undefined,
       previousSnapshot,
@@ -3324,6 +3351,7 @@ export class PropertyScenarioRunner<
     this.timeline.push(entry);
     this.markPendingActors(entry);
     this.pushActorEntries(previousSnapshot, drained);
+    this.showDrained(drained);
     if (advanceFailed) {
       this.fail(
         `SUT advance failed after ${milliseconds}ms`,
@@ -3415,6 +3443,7 @@ export class PropertyScenarioRunner<
         { type: XSTATE_STOP },
         selected
       );
+      this.inspector?.step({ type: XSTATE_STOP }, snapshot, selected, effects);
     }
     this.snapshot = snapshot;
     await this.referenceSession?.stop?.();
@@ -3435,6 +3464,7 @@ export class PropertyScenarioRunner<
     this.timeline.push(entry);
     this.markPendingActors(entry);
     this.pushActorEntries(previousSnapshot, drained);
+    this.showDrained(drained);
     const observation = await this.checkStable(
       undefined,
       previousSnapshot,
@@ -3632,8 +3662,17 @@ export class PropertyScenarioRunner<
     }
     this.sutSession = undefined;
     this.referenceSession = undefined;
-    if (errors.length) {
-      throw new AggregateError(errors, 'Property scenario disposal failed');
+    const disposalError = errors.length
+      ? new AggregateError(errors, 'Property scenario disposal failed')
+      : undefined;
+    // A run whose cleanup fails has failed too.
+    await this.inspector?.end({
+      passed: this.finished && !disposalError,
+      snapshot: this.snapshot,
+      failure: this.failure ?? disposalError
+    });
+    if (disposalError) {
+      throw disposalError;
     }
   }
 
@@ -3763,6 +3802,8 @@ export class PropertyScenarioRunner<
     let effects: readonly unknown[];
     let transitionIds: readonly string[];
     let drained: readonly DrainedTransition<TSnapshot>[] = [];
+    let taken: readonly AnyTransitionDefinition[] = [];
+    let shown: TSnapshot;
     if (this.execution) {
       this.execution.send(event);
       await this.execution.drain();
@@ -3777,6 +3818,8 @@ export class PropertyScenarioRunner<
       drained = primaryIndex === -1 ? drained : drained.slice(primaryIndex + 1);
       effects = primary?.effects ?? [];
       transitionIds = primary?.transitionIds ?? [];
+      taken = primary?.microsteps ?? [];
+      shown = primary?.snapshot ?? snapshot;
     } else {
       const [pureSnapshot, pureEffects, selected] = transitionWithDetails(
         this.logic,
@@ -3784,7 +3827,9 @@ export class PropertyScenarioRunner<
         event
       );
       snapshot = pureSnapshot as TSnapshot;
+      shown = snapshot;
       effects = pureEffects;
+      taken = selected;
       if (this.alternatives.length && !round) {
         this.pendingCoverage = { event, selected };
         transitionIds = getPropertyTransitionIds(this.coverage, selected);
@@ -3797,6 +3842,9 @@ export class PropertyScenarioRunner<
       }
     }
     this.snapshot = snapshot;
+    // Shown before the SUT gets the event, so both move together.
+    this.inspector?.step(event, shown, taken, effects);
+    this.showDrained(drained);
     if (this.referenceSession) {
       await this.referenceSession.transition(event);
     }
@@ -3903,6 +3951,7 @@ export class PropertyScenarioRunner<
       // rebuilt the last entry from it.
       const last = this.timeline.at(-1);
       snapshot = this.snapshot;
+      if (event) this.inspector?.step(event, snapshot);
       if (last?.kind === 'event') {
         previousSnapshot = last.previousSnapshot as TSnapshot;
         effects = last.effects;
@@ -3980,6 +4029,7 @@ export class PropertyScenarioRunner<
       classify: this.classify,
       target: this.target
     });
+    await this.inspector?.pace();
     return observation;
   }
 
@@ -4458,6 +4508,15 @@ export class PropertyScenarioRunner<
    * its own during an executed step: invoked/spawned actor lifecycle events,
    * delayed transitions, and relayed sends.
    */
+  /** Shows what the tested actor did on its own. */
+  private showDrained(drained: readonly DrainedTransition<TSnapshot>[]): void {
+    for (const { source, event, snapshot, microsteps, effects } of drained) {
+      if (source === 'root') {
+        this.inspector?.step(event, snapshot, microsteps, effects);
+      }
+    }
+  }
+
   private pushActorEntries(
     previousSnapshot: TSnapshot,
     drained: readonly DrainedTransition<TSnapshot>[]
@@ -4826,6 +4885,13 @@ export interface TestOptions<
    * trace. Defaults to `{ value, context }` for machine snapshots.
    */
   readonly formatSnapshot?: (snapshot: TSnapshot) => unknown;
+  /**
+   * Shows each step of the model in a live inspector while the test runs. Off
+   * by default. Takes an XState `inspect` callback, or `{ inspector,
+   * stepDelay }` to slow the steps down enough to watch. Runs that shrink a
+   * failure are not shown.
+   */
+  readonly inspect?: TestInspector | TestInspectOptions;
 }
 
 /**
@@ -5639,6 +5705,8 @@ export async function propertyTest<
   const targetFrontierLimit =
     targetFrontierOptions?.maxFrontiers ?? DEFAULT_MAX_FRONTIERS;
   let failureSeen = false;
+  const inspector =
+    options.inspect && ModelInspector.from(source, options.inspect);
   const failureStore = options.failures;
   const failureKey = failureStore
     ? (failureStore.key ??
@@ -5861,6 +5929,10 @@ export async function propertyTest<
         runner.setRunSeed(frozenRunSeed ?? deriveRunSeed(runIndex));
         if (failureSeen) {
           runner.markShrinkRun();
+        } else {
+          runner.setInspector(
+            inspector && ModelInspector.from(source, inspector)
+          );
         }
         let enabled: readonly string[] | undefined;
         if (swarmOptions) {
@@ -5878,6 +5950,10 @@ export async function propertyTest<
         ).dispose = async () => {
           try {
             await dispose();
+          } catch (error) {
+            // A failed cleanup fails the run, so the adapter shrinks it.
+            failureSeen = true;
+            throw error;
           } finally {
             recordRun(runner, runIndex, enabled);
           }
@@ -5973,16 +6049,15 @@ export async function propertyTest<
           sut: options.sut,
           states: options.states,
           formatSnapshot: options.formatSnapshot,
-          actors: options.actors
+          inspect: inspector,
+          actors: options.actors,
+          // A stored failure that no longer happens is a pass here.
+          expect: 'pass'
         } as never);
+        await failureStore.remove?.(stored, failureKey!);
       } catch (error) {
-        if (error instanceof ReplayNotReproducedError) {
-          // A different legal output leaves the original failure untested.
-          if (!error.output) {
-            await failureStore.remove?.(stored, failureKey!);
-          }
-          continue;
-        }
+        // A different legal output leaves the original failure untested.
+        if (error instanceof ReplayNotReproducedError) continue;
         if (error instanceof ModelTestFailureError) {
           const failure = new ModelTestFailureError(
             `${error.summary} (replayed from ${stored.location ?? 'the failure store'})`,
@@ -6331,6 +6406,8 @@ export async function replayTest<TSource extends ActorLogic<any, any, any>>(
     readonly formatSnapshot?: (
       snapshot: SnapshotFromSource<TSource>
     ) => unknown;
+    /** See the `inspect` option of `propertyTest()`. */
+    readonly inspect?: TestInspector | TestInspectOptions;
     /**
      * Defaults to the mode recorded in the fixture. In `'executed'` mode the
      * replay drives a real actor, and every invoke source the fixture
@@ -6444,6 +6521,9 @@ export async function replayTest<TSource extends ActorLogic<any, any, any>>(
       : undefined
   );
   runner.setFormatSnapshot(options.formatSnapshot);
+  if (options.inspect) {
+    runner.setInspector(ModelInspector.from(source, options.inspect));
+  }
   if (fixture.formatVersion === 2 && fixture.seed !== undefined) {
     runner.setRunSeed(fixture.seed);
   }
@@ -6510,6 +6590,11 @@ export async function replayTest<TSource extends ActorLogic<any, any, any>>(
       return runner.getTrace();
     }
     throw new ReplayNotReproducedError(failedAt ?? runner.getStableStep());
+  } catch (error) {
+    if (error instanceof ReplayNotReproducedError) {
+      await runner.failInspection(error);
+    }
+    throw error;
   } finally {
     await runner.dispose();
   }
