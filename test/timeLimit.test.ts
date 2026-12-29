@@ -269,6 +269,46 @@ describe('runs that exceed their time limit', () => {
     expect(receivedLate).not.toHaveBeenCalled();
   });
 
+  it('abort the receive they wait for before they are disposed', async () => {
+    const flip = createMachine({
+      schemas: { events: { GO: types<{}>(), DONE: types<{}>() } },
+      initial: 'idle',
+      states: {
+        idle: { on: { GO: { target: 'waiting' } } },
+        waiting: { on: { DONE: { target: 'idle' } } }
+      }
+    });
+    let signal: AbortSignal | undefined;
+    const abortedAtDisposal: (boolean | undefined)[] = [];
+    await expect(
+      propertyTest(flip, {
+        seed: 1,
+        numRuns: 5,
+        timeout: 50,
+        endOnFailure: true,
+        events: { GO: fc.constant({}) },
+        sut: {
+          create: () => {
+            let sent = false;
+            return {
+              send: () => {
+                sent = true;
+              },
+              receive: (context: { signal: AbortSignal }) => {
+                signal = context.signal;
+                return never();
+              },
+              dispose: () => {
+                if (sent) abortedAtDisposal.push(signal?.aborted);
+              }
+            };
+          }
+        }
+      })
+    ).rejects.toThrow('Property timeout');
+    expect(abortedAtDisposal).toEqual([true]);
+  });
+
   it('leave the outcomes of a later attempt alone when they end late', async () => {
     const order = setup({
       schemas: { events: { GO: types<{}>() } },

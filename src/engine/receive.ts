@@ -53,8 +53,10 @@ export class SutReceiver<TEvent extends EventObject> {
     if (!pending) return;
     if (!wait && !(await this.isReady())) return;
     if (this.pending !== pending) return;
-    this.pending = undefined;
-    if (pending.ready) return pending.ready;
+    if (pending.ready) {
+      this.pending = undefined;
+      return pending.ready;
+    }
     const timeout = new Error(
       `Timed out after ${receiveTimeoutMs}ms waiting for SUT output`
     );
@@ -71,6 +73,8 @@ export class SutReceiver<TEvent extends EventObject> {
       ]);
     } finally {
       hostClearTimeout(timer);
+      // Cleared only now, so that `stop` can abort a receive being waited for.
+      if (this.pending === pending) this.pending = undefined;
     }
   }
 
