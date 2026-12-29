@@ -1548,7 +1548,11 @@ with a `test.failed` event, in the state it failed in. So does a run that
 failure are not shown; to watch the shrunk sequence, pass `inspect` to
 `replayTest()`. Only the model's own steps are shown, not its child actors.
 
-The hosted inspector receives event payloads. Do not send secrets.
+The inspector receives the events with their payloads, full snapshots with
+context, action parameters, and the error of a failing run, which carries its
+trace and fixture. A hosted inspector gets this data too, so keep secrets out of
+the model and its events. An inspector must not modify the objects it receives:
+the test uses the same ones.
 
 ### Replay a failure
 
