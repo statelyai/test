@@ -394,7 +394,7 @@ describe('withTiming()', () => {
     expect(ticks).toBe(before);
   });
 
-  it.each(['create', 'send'])(
+  it.each(['create', 'send', 'dispose'])(
     'reports that the clock stopped when %s() times out',
     async (hook) => {
       const stuck = (timing: TestTiming) =>
@@ -410,7 +410,11 @@ describe('withTiming()', () => {
             {
               create: async ({ timing }) => {
                 if (hook === 'create') await stuck(timing);
-                return { send: () => stuck(timing) };
+                return {
+                  send: () => (hook === 'send' ? stuck(timing) : undefined),
+                  dispose: () =>
+                    hook === 'dispose' ? stuck(timing) : undefined
+                };
               }
             },
             { tick: () => {}, maxTicks: 20 }
@@ -421,4 +425,53 @@ describe('withTiming()', () => {
       expect(failure!.message).toContain('still waiting after 20 ticks');
     }
   );
+
+  it('lists the held calls when dispose() fails after a passing run', async () => {
+    const sut = withTiming<any, any>({
+      create: ({ timing }) => ({
+        send: () => {},
+        dispose: async () => {
+          await timing.call(() => {}, 'flush').finish();
+          throw new Error('dispose failed');
+        }
+      })
+    });
+    const session = await sut.create({ seed: 1 } as any);
+    await expect(
+      session.dispose!({ passed: true } as any)
+    ).rejects.toThrow('dispose failed');
+    const failure = new Error('dispose failed');
+    await sut.complete!({ passed: false, failure } as any);
+    expect(failure.message).toContain('flush#1 released');
+  });
+
+  it('keeps the log of the latest run when setup of an earlier one fails late', async () => {
+    let failSetup!: (error: Error) => void;
+    const setups = [
+      () => new Promise<never>((_, reject) => (failSetup = reject)),
+      () => ({ send: () => {} })
+    ];
+    const sut = withTiming<any, any>({
+      create: ({ timing, seed }) => {
+        timing.call(() => {}, `run ${seed}`);
+        return setups[seed]!();
+      }
+    });
+    const first = caught(Promise.resolve(sut.create({ seed: 0 } as any)));
+    const second = await sut.create({ seed: 1 } as any);
+    await second.dispose!({ passed: false } as any);
+    failSetup(new Error('too late'));
+    expect((await first)!.message).toBe('too late');
+
+    const failure = new Error('failed');
+    await sut.complete!({ passed: false, failure } as any);
+    expect(failure.message).toContain('run 1#1 waiting');
+    expect(failure.message).not.toContain('run 0#1');
+  });
+
+  it.each([0, -1, 1.5, NaN, Infinity])('rejects maxTicks: %s', (maxTicks) => {
+    expect(() =>
+      withTiming<any, any>({ create: () => ({ send: () => {} }) }, { maxTicks })
+    ).toThrow('maxTicks must be a positive integer');
+  });
 });

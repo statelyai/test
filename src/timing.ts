@@ -28,7 +28,7 @@ export interface TestTimingOptions {
   /**
    * The most times in a row `tick` is called while nothing is held back.
    * Raise it for a system under test that waits longer than this many ticks.
-   * Defaults to `10_000`.
+   * Must be a positive integer. Defaults to `10_000`.
    */
   readonly maxTicks?: number;
 }
@@ -308,6 +308,10 @@ export function withTiming<
   sut: TimedTestSut<TSnapshot, TEvent>,
   options: TestTimingOptions = {}
 ): TestSut<TSnapshot, TEvent> {
+  const { maxTicks } = options;
+  if (maxTicks !== undefined && !(Number.isInteger(maxTicks) && maxTicks > 0)) {
+    throw new Error('maxTicks must be a positive integer');
+  }
   let failedLog: readonly string[] | undefined;
   /** The run that has started and not ended yet. */
   let current: SeededTiming | undefined;
@@ -341,8 +345,10 @@ export function withTiming<
       // releasing calls whenever one of them takes a moment would undo the
       // delays. One that does wait for a held call uses `timing.until()`.
       const end = (passed: boolean) => {
+        // A run that ends after a later one started has nothing left to report.
+        if (current !== timing) return;
         if (!passed) failedLog = [...timing.log];
-        if (current === timing) current = undefined;
+        current = undefined;
       };
       const session = await timing
         .until((async () => sut.create({ ...context, timing }))())
@@ -370,8 +376,15 @@ export function withTiming<
         check: session.check?.bind(session),
         dispose: async (result) => {
           // The last failing attempt is the counterexample that gets reported.
-          end(result.passed);
-          await session.dispose?.(result);
+          if (!result.passed) end(false);
+          // A passing run still fails if its disposal does, or times out.
+          try {
+            await session.dispose?.(result);
+          } catch (error) {
+            end(false);
+            throw error;
+          }
+          end(true);
         }
       };
     },

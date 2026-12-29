@@ -99,8 +99,8 @@ await propertyTest(documentMachine, {
   the model's, so keep generated `advance` amounts well above a few
   milliseconds.
 - `maxTicks` (default `10000`): how many times in a row `tick` may be called
-  before the clock stops, for work that never finishes. Raise it when the SUT
-  waits longer than that.
+  before the clock stops, for work that never finishes. Must be a positive
+  integer. Raise it when the SUT waits longer than that.
 
 All timing comes from `context.seed`. A failure lists when each call ran, and
 `replayTest()` repeats the timing from the failure's `fixture`. Shrinking
