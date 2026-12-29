@@ -14,6 +14,7 @@ The machine still decides what is correct. The runtime decides what time it is a
 | Vitest fake timers, `@sinonjs/fake-timers`, Jest fake timers  | `setTimeout`, `setInterval`, `Date`                                                                 | `advance(ms)`                    |
 | Effect `TestClock`                                            | Effect's clock and `Effect.sleep`                                                                   | `advance(ms)`                    |
 | fast-check scheduler (`scheduler: true`)                      | The order of async work routed through it                                                           | `withScheduledSut()`             |
+| [`withTiming()`](./concurrency.md#delay-reorder-and-lose-calls) | When calls made through it run, and which ones get lost                                             | `context.timing`                 |
 | [tear](https://github.com/anomalyco/tear) `@anomaly/tear/dst` | Timers, `Date`, `Math.random`, SQLite and loopback network, through its Bun, Vitest, or Jest runner | `advance(ms)` and `context.seed` |
 
 ## The contract

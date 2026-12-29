@@ -27,6 +27,7 @@ Other entry points and helpers include:
 | `arbitraryFromSchema(schema, options?)` | Converts one Zod schema to an arbitrary. |
 | `mergeEventGenerators(derived, explicit)` | Merges two `events` maps; explicit entries win. |
 | `withScheduledSut(sut)`, `withScheduledReference(reference)` | Route async boundaries through the run's scheduler. |
+| `withTiming(sut, options?)` | Delays, reorders and loses calls made through `context.timing`. See [Test concurrency](./concurrency.md#delay-reorder-and-lose-calls). |
 | `getCurrentScheduler()` | The running `fc.Scheduler`, or `undefined`. |
 
 The source coverage adapter also exports the types `SourceCoverageControl`,

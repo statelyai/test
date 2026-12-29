@@ -1,0 +1,325 @@
+import type { EventObject, Snapshot } from 'xstate';
+import { hostSetImmediate, hostSetTimeout } from './engine/hostTimers.ts';
+import type {
+  TestSut,
+  TestSutContext,
+  TestSutSession
+} from './engine/index.ts';
+
+/** How long {@link TestTiming.until} waits once nothing is held back. */
+const MAX_IDLE_TICKS = 1_000;
+
+/** @experimental */
+export interface TestTimingOptions {
+  /**
+   * The most events and clock advances a call is held back for before it runs
+   * on its own. Each call draws its own delay from `0` to `maxHold`. Defaults
+   * to `4`.
+   */
+  readonly maxHold?: number;
+  /**
+   * How often a lost call never runs at all, from `0` to `1`, instead of
+   * running late with nobody listening. Defaults to `0.5`.
+   */
+  readonly dropRatio?: number;
+  /**
+   * Lets work that already started make progress while a step waits for a
+   * result, such as `() => vi.advanceTimersByTimeAsync(1)` when the system
+   * under test runs on fake timers. The model's clock does not move with it.
+   */
+  readonly tick?: () => unknown;
+}
+
+/**
+ * One call that a run's timing may hold back.
+ *
+ * @experimental
+ */
+export interface TestTimedCall<T> {
+  /**
+   * Resolves with the call's result. Other held calls may run first, in an
+   * order the run's seed decides.
+   */
+  readonly finish: () => Promise<T>;
+  /**
+   * Gives up on the result, as when a connection drops. If the call has not
+   * started, it either never runs or still runs late.
+   */
+  readonly lose: () => void;
+}
+
+/**
+ * Decides when asynchronous work happens in one run, from the run's seed.
+ *
+ * @experimental
+ */
+export interface TestTiming {
+  /** Starts a call that may be held back for some steps before it runs. */
+  readonly call: <T>(run: () => T | Promise<T>, label: string) => TestTimedCall<T>;
+  /**
+   * Wraps an async function so that each call may be held back twice: before
+   * it runs, and before its result (or error) reaches the caller.
+   */
+  readonly wrap: <TArgs extends unknown[], T>(
+    fn: (...args: TArgs) => T | Promise<T>,
+    label: string
+  ) => (...args: TArgs) => Promise<T>;
+  /**
+   * Releases held work, in an order the run's seed decides, until `promise`
+   * settles. Work that `promise` doesn't need may stay held.
+   */
+  readonly until: <T>(promise: T | Promise<T>) => Promise<T>;
+  /** What was held, released, lost and dropped so far, one line each. */
+  readonly log: readonly string[];
+}
+
+interface HeldTask {
+  readonly name: string;
+  readonly order: number;
+  turnsLeft: number;
+  readonly release: () => void;
+}
+
+/** A number in `[0, 1)` that depends only on `seed` and `key`. */
+function draw(seed: number, key: string): number {
+  let hash = (seed ^ 0x811c9dc5) >>> 0;
+  for (let index = 0; index < key.length; index++) {
+    hash = Math.imul(hash ^ key.charCodeAt(index), 0x01000193);
+  }
+  // FNV-1a barely mixes its last characters into the high bits, and keys often
+  // differ only there, so finish with murmur3's avalanche.
+  hash = Math.imul(hash ^ (hash >>> 16), 0x85ebca6b);
+  hash = Math.imul(hash ^ (hash >>> 13), 0xc2b2ae35);
+  return ((hash ^ (hash >>> 16)) >>> 0) / 2 ** 32;
+}
+
+/** Lets promise callbacks run, on the host's own timers. */
+const macrotask = () =>
+  new Promise<void>((resolve) => {
+    if (hostSetImmediate) hostSetImmediate(resolve);
+    else hostSetTimeout(resolve, 0);
+  });
+
+/**
+ * Every decision is drawn from the seed and the name of the call it is about
+ * (`PUT A#2`), not from one shared sequence of random numbers. Removing an
+ * unrelated event while shrinking then leaves the other calls' timing alone.
+ */
+class SeededTiming implements TestTiming {
+  public readonly log: string[] = [];
+  private held: HeldTask[] = [];
+  private readonly counts = new Map<string, number>();
+  private readonly waiting = new Set<object>();
+  private pumping: Promise<void> | undefined;
+  private step = 0;
+  private during = 'start';
+
+  constructor(
+    private readonly seed: number,
+    private readonly options: TestTimingOptions
+  ) {}
+
+  public readonly call = <T>(
+    run: () => T | Promise<T>,
+    label: string
+  ): TestTimedCall<T> => {
+    const { task, released } = this.hold(label);
+    const result = released.then(run);
+    // A call nobody finishes may still fail; that is not an unhandled error.
+    result.catch(() => {});
+    return {
+      finish: () => this.until(result),
+      lose: () => {
+        const waiting = this.held.includes(task);
+        const dropped =
+          waiting &&
+          draw(this.seed, `${task.name}:drop`) < (this.options.dropRatio ?? 0.5);
+        if (dropped) this.held = this.held.filter((other) => other !== task);
+        this.note(
+          dropped
+            ? `${task.name} dropped before it ran`
+            : `${task.name} lost${waiting ? ', but still on its way' : ' after it ran'}`
+        );
+      }
+    };
+  };
+
+  public readonly wrap =
+    <TArgs extends unknown[], T>(
+      fn: (...args: TArgs) => T | Promise<T>,
+      label: string
+    ) =>
+    async (...args: TArgs): Promise<T> => {
+      await this.hold(label).released;
+      try {
+        return await fn(...args);
+      } finally {
+        await this.hold(`${label} result`).released;
+      }
+    };
+
+  public readonly until = async <T>(promise: T | Promise<T>): Promise<T> => {
+    const result = Promise.resolve(promise);
+    const waiter = {};
+    this.waiting.add(waiter);
+    const settled = result.then(
+      () => void this.waiting.delete(waiter),
+      () => void this.waiting.delete(waiter)
+    );
+    // Concurrent and nested callers share one pump, so only one place picks
+    // what runs. The pump goes on until the last of them is done, so each one
+    // stops waiting for it as soon as its own promise settles.
+    while (this.waiting.has(waiter)) {
+      this.pumping ??= this.pump().finally(() => {
+        this.pumping = undefined;
+      });
+      try {
+        await Promise.race([this.pumping, settled]);
+      } catch (error) {
+        this.waiting.delete(waiter);
+        throw error;
+      }
+    }
+    return result;
+  };
+
+  /** Names what the run is doing, for the log. */
+  public beginStep(name: string): void {
+    this.during = name;
+  }
+
+  /** Runs after every event and clock advance: releases the calls whose delay is over. */
+  public async endStep(): Promise<void> {
+    this.step++;
+    const due = this.held.filter((task) => task.turnsLeft-- <= 0);
+    for (const task of due.sort((a, b) => a.order - b.order)) {
+      this.release(task);
+    }
+    if (due.length) await macrotask();
+  }
+
+  private async pump(): Promise<void> {
+    // Work that needs nothing released settles here.
+    await macrotask();
+    for (let turn = 0, idle = 0; this.waiting.size; turn++) {
+      const candidates = [...this.held].sort((a, b) => a.order - b.order);
+      if (!candidates.length && idle++ >= MAX_IDLE_TICKS) {
+        throw new Error(
+          `Timing waited ${MAX_IDLE_TICKS} ticks for a result with nothing left to release. If the system under test is on fake timers, pass \`tick\` to move them.`
+        );
+      }
+      // One extra choice lets started work run on before anything else does.
+      const pick = Math.floor(
+        draw(this.seed, `step ${this.step} turn ${turn}`) *
+          (candidates.length + 1)
+      );
+      if (candidates[pick]) this.release(candidates[pick]);
+      else await this.options.tick?.();
+      await macrotask();
+    }
+  }
+
+  private hold(label: string): { task: HeldTask; released: Promise<void> } {
+    const count = (this.counts.get(label) ?? 0) + 1;
+    this.counts.set(label, count);
+    const name = `${label}#${count}`;
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    const task: HeldTask = {
+      name,
+      order: draw(this.seed, `${name}:order`),
+      turnsLeft: Math.floor(
+        draw(this.seed, `${name}:hold`) * ((this.options.maxHold ?? 4) + 1)
+      ),
+      release
+    };
+    this.held.push(task);
+    this.note(`${name} waiting`);
+    return { task, released };
+  }
+
+  private release(task: HeldTask): void {
+    this.held = this.held.filter((other) => other !== task);
+    this.note(`${task.name} released`);
+    task.release();
+  }
+
+  private note(line: string): void {
+    this.log.push(`${this.during}: ${line}`);
+  }
+}
+
+/** @experimental */
+export interface TimedTestSut<
+  TSnapshot extends Snapshot<unknown>,
+  TEvent extends EventObject
+> extends Omit<TestSut<TSnapshot, TEvent>, 'create'> {
+  readonly create: (
+    context: TestSutContext<TSnapshot, TEvent> & { readonly timing: TestTiming }
+  ) =>
+    | TestSutSession<TSnapshot, TEvent>
+    | Promise<TestSutSession<TSnapshot, TEvent>>;
+}
+
+/**
+ * Gives each run of a system under test its own timing: calls made through
+ * `context.timing` may be held back for some steps, run in a different order,
+ * or get lost. The model doesn't change; it still only says what is correct.
+ *
+ * All timing comes from the run's seed, so `replayTest()` repeats it from the
+ * failure's fixture. The failure message lists when each call ran.
+ *
+ * @experimental
+ */
+export function withTiming<
+  TSnapshot extends Snapshot<unknown>,
+  TEvent extends EventObject
+>(
+  sut: TimedTestSut<TSnapshot, TEvent>,
+  options: TestTimingOptions = {}
+): TestSut<TSnapshot, TEvent> {
+  let failedLog: readonly string[] | undefined;
+  return {
+    ...sut,
+    create: async (context) => {
+      const timing = new SeededTiming(context.seed, options);
+      const session = await sut.create({ ...context, timing });
+      return {
+        ...session,
+        send: async (event, sendContext) => {
+          timing.beginStep(event.type);
+          const result = await timing.until(
+            session.send(event, sendContext) as Promise<unknown>
+          );
+          await timing.endStep();
+          return result;
+        },
+        ...(session.advance
+          ? {
+              advance: async (milliseconds: number) => {
+                timing.beginStep(`advance ${milliseconds}ms`);
+                const events = await session.advance!(milliseconds);
+                await timing.endStep();
+                return events;
+              }
+            }
+          : {}),
+        dispose: async (result) => {
+          // The last failing attempt is the counterexample that gets reported.
+          if (!result.passed) failedLog = [...timing.log];
+          await session.dispose?.(result);
+        }
+      };
+    },
+    complete: async (result) => {
+      const { failure } = result;
+      if (failure instanceof Error && failedLog?.length) {
+        failure.message += `\n\nTiming of held calls:\n${failedLog
+          .map((line) => `  ${line}`)
+          .join('\n')}`;
+      }
+      failedLog = undefined;
+      await sut.complete?.(result);
+    }
+  };
+}
