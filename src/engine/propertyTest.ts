@@ -2734,6 +2734,8 @@ export class PropertyScenarioRunner<
     for (const index of order) {
       const { event, caseId, policy } = events[index];
       const reply = replies[index];
+      const sendFailed =
+        reply.threw && reply.cause instanceof MissingHandlerError;
       await this.executeEvent(
         event,
         'generated',
@@ -2746,9 +2748,10 @@ export class PropertyScenarioRunner<
           index: round,
           sent: index,
           policy,
-          rejected:
-            reply.threw ||
-            (!!this.sut?.accepted && !this.sut.accepted(reply.result, event))
+          sendFailed,
+          rejected: reply.threw
+            ? !sendFailed
+            : !!this.sut?.accepted && !this.sut.accepted(reply.result, event)
         }
       );
     }
@@ -3769,6 +3772,7 @@ export class PropertyScenarioRunner<
       readonly index: number;
       readonly sent: number;
       readonly policy?: TestOffModelPolicy;
+      readonly sendFailed: boolean;
       readonly rejected: boolean;
     }
   ): Promise<void> {
@@ -3888,7 +3892,8 @@ export class PropertyScenarioRunner<
       snapshot,
       effects,
       transitionIds,
-      activeStateIds: this.getActiveStateIds(snapshot)
+      activeStateIds: this.getActiveStateIds(snapshot),
+      ...(round?.sendFailed ? { sutSendFailed: true } : {})
     };
     let sutRejected = round?.rejected ?? false;
     if (sendToSut) {

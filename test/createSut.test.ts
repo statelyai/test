@@ -1,7 +1,7 @@
 import { createMachine, types } from 'xstate';
 import { expectTypeOf } from 'vitest';
 import * as fc from 'fast-check';
-import { createSut, propertyTest } from '../src/index.ts';
+import { createSut, ModelTestFailureError, propertyTest } from '../src/index.ts';
 import { testPaths } from '../src/paths.ts';
 
 const counter = createMachine({
@@ -112,6 +112,31 @@ describe('a missing handler is not a refusal', () => {
       ).rejects.toMatchObject(missing);
     }
   );
+
+  it('marks the whole round as failed sends in the trace', async () => {
+    const failure = (await propertyTest(machine, {
+      seed: 1,
+      numRuns: 1,
+      maxCommands: 2,
+      endOnFailure: true,
+      events: { GO: { generate: fc.constant({}), offModel: 'rejected' } },
+      concurrency: 2,
+      sut: sut()
+    }).catch((error) => error)) as ModelTestFailureError;
+
+    expect(failure).toBeInstanceOf(ModelTestFailureError);
+    const { steps } = failure.trace;
+    expect(steps).toHaveLength(2);
+    for (const step of steps) {
+      expect(step).toMatchObject({
+        command: { event: { type: 'GO' }, round: 0 },
+        sutSendFailed: true
+      });
+      expect(step).not.toHaveProperty('sutRejected');
+    }
+    expect(failure.message).toContain('(SUT send failed)');
+    expect(failure.message).not.toContain('SUT rejected');
+  });
 });
 
 it('requires a handler for each declared event', () => {
