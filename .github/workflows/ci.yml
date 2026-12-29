@@ -25,3 +25,10 @@ jobs:
       - run: pnpm build
       - name: Cart example
         run: pnpm --filter @statelyai/test-example-property-testing-cart test
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - name: tear example
+        run: |
+          pnpm --filter @statelyai/test-example-tear typecheck
+          pnpm --filter @statelyai/test-example-tear test

@@ -1444,8 +1444,10 @@ type PropertyReply =
 /**
  * What tells two model snapshots apart for round alternatives: everything a
  * later transition can depend on, including history.
+ *
+ * @internal
  */
-function snapshotKey(snapshot: Snapshot<unknown>): unknown {
+export function snapshotKey(snapshot: Snapshot<unknown>): unknown {
   const { value, context, status, historyValue } = snapshot as {
     value?: unknown;
     context?: unknown;
@@ -6720,7 +6722,8 @@ function stringifyForTrace(value: unknown): string {
   }
 }
 
-function formatEventForTrace(event: EventObject): string {
+/** @internal */
+export function formatEventForTrace(event: EventObject): string {
   // `sessionId` names one incarnation of an invoked actor; it differs on
   // every run, so it is noise in a message meant to be compared.
   const {

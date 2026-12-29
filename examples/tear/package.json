@@ -1,0 +1,24 @@
+{
+  "name": "@statelyai/test-example-tear",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "test": "pnpm test:dst && pnpm test:tear && pnpm test:system && pnpm test:bugs",
+    "test:dst": "bun test",
+    "test:tear": "tear test tests/autosave.tear.ts --fixed --runs 300",
+    "test:system": "tear test tests/notes.system.ts --fixed --runs 100",
+    "test:bugs": "node tests/planted-bugs.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@anomaly/tear": "^0.4.0",
+    "@statelyai/test": "workspace:*",
+    "@types/bun": "^1.3.0",
+    "fast-check": "^4.9.0",
+    "typescript": "^5.9.3"
+  },
+  "dependencies": {
+    "xstate": "^6.0.0-beta.13"
+  }
+}

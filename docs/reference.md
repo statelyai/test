@@ -59,7 +59,39 @@ Subpath entrypoints:
 | `@statelyai/test/playwright` | `createPlaywrightSut`, `PlaywrightOracleError`, and the types `PlaywrightPage`, `PlaywrightSutConfig`, `PlaywrightEventAction`, `PlaywrightMock`, `PlaywrightOracles`, `PlaywrightTestInfo`. |
 | `@statelyai/test/vitest` | `it` and `test` with `.model` and `.paths`, and `withModelTests`. |
 | `@statelyai/test/effect-schema` | `eventsFromSchemas` with Effect Schema support, `fromEffectSchema`, `fromEffectSchemas`. |
+| `@statelyai/test/tear` | `withTearSut`, `machineTest`, `checkLog`. See [below](#statelyaitesttear). |
 | `@statelyai/test/schema` | `eventsFromSchemas`, `arbitraryFromSchema`, `mergeEventGenerators`. |
+
+### `@statelyai/test/tear`
+
+Needs `@anomaly/tear`. See [Test with tear](./tear.md).
+
+`withTearSut(sut)` takes and returns a [`sut`](#sut).
+
+`machineTest(machine, options)` returns a tear test:
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `id` | required | The test's id. |
+| `host` | required | A local tear `host()`. `act` receives the machine's events, and `observe` returns what `projectModel` does. |
+| `cases` | required | Payload arrays, or functions of the model's snapshot that return them, by event type. |
+| `projectModel(snapshot)` | required | The model's side of the comparison, as JSON. |
+| `advance` | `[]` | Clock moves tear may make, in milliseconds. Needs a host with `clock: 'virtual'`. |
+| `concurrency` | none | Most events sent in the same tick, at least 2. |
+| `cover` | none | The least percentage of passing runs that must reach a state, by state value. |
+| `input`, `maxSteps`, `bug` | none | The machine's input, steps per run, and the name of a planted bug. |
+
+`checkLog(machine, log, options?)` throws when the machine doesn't allow the log:
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `toStep(entry, index)` | the entry | An event, `{ after }` for a delayed transition that fired, or `undefined` to skip the entry. |
+| `time(entry)` | none | When the entry was logged, in milliseconds. Delayed transitions must then be logged exactly when they are due. |
+| `now` | none | The time now. Fails when a delayed transition is overdue. Needs `time`. |
+| `startedAt` | the first entry's time | When the app started. |
+| `observed`, `projectModel` | none | What the app shows now, and the model's side of the comparison. |
+| `input` | none | The machine's input. |
+| `name` | the machine's id | Names the failure. |
 
 ## Shared options
 
