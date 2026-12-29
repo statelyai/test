@@ -138,4 +138,104 @@ describe('runs that exceed their time limit', () => {
     ).rejects.toThrow('Property timeout');
     expect(dispose).toHaveBeenCalledTimes(1);
   });
+
+  it('dispose the reference session when the SUT never finishes disposing', async () => {
+    const dispose = vi.fn();
+    await expect(
+      campaign(
+        { create: () => ({ send: never, dispose: never }) },
+        {
+          reference: {
+            create: () => ({ transition: () => {}, read: () => null, dispose }),
+            projectModel: () => null
+          }
+        }
+      )
+    ).rejects.toThrow('Property timeout');
+    expect(dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it('do not start the SUT when the reference is created too late', async () => {
+    let finishCreate!: () => void;
+    const created = new Promise<void>((resolve) => (finishCreate = resolve));
+    let onDispose!: () => void;
+    const disposed = new Promise<void>((resolve) => (onDispose = resolve));
+    const createSut = vi.fn(never);
+    await expect(
+      campaign(
+        { create: createSut },
+        {
+          reference: {
+            create: async () => {
+              await created;
+              return {
+                transition: () => {},
+                read: () => null,
+                dispose: onDispose
+              };
+            },
+            projectModel: () => null
+          }
+        }
+      )
+    ).rejects.toThrow('Property timeout');
+    finishCreate();
+    await disposed;
+    expect(createSut).not.toHaveBeenCalled();
+  });
+
+  it('do not use up the time limit of the next attempt with their cleanup', async () => {
+    let open = 0;
+    let commands: string | undefined;
+    await expect(
+      campaign(
+        {
+          create: () => {
+            let stuck = false;
+            open++;
+            return {
+              send: () => {
+                stuck = true;
+                return never();
+              },
+              dispose: async () => {
+                if (stuck) {
+                  await new Promise((resolve) => setTimeout(resolve, 120));
+                }
+                open--;
+              }
+            };
+          }
+        },
+        {
+          endOnFailure: false,
+          reporter: (details: fc.RunDetails<[unknown]>) => {
+            // Prints the commands that ran.
+            commands = String(details.counterexample![0]);
+          }
+        }
+      )
+    ).rejects.toThrow('Property timeout');
+    // An attempt without commands passes, so shrinking keeps the one that hangs.
+    expect(commands).toContain('GO');
+    expect(open).toBe(0);
+  });
+
+  it('dispose the reference session when the time runs out during cleanup', async () => {
+    const dispose = vi.fn();
+    const disposeSut = vi.fn(never);
+    await expect(
+      campaign(
+        { create: () => ({ send: () => {}, dispose: disposeSut }) },
+        {
+          reference: {
+            create: () => ({ transition: () => {}, read: () => null, dispose }),
+            projectModel: () => null
+          }
+        }
+      )
+    ).rejects.toThrow('Property timeout');
+    expect(disposeSut).toHaveBeenCalledTimes(1);
+    expect(dispose).toHaveBeenCalledTimes(1);
+  });
 });

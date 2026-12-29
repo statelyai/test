@@ -1866,6 +1866,10 @@ export class PropertyScenarioRunner<
   private started = false;
   private finished = false;
   private abandoned = false;
+  private readonly disposals: {
+    sutSession?: Promise<unknown[]>;
+    referenceSession?: Promise<unknown[]>;
+  } = {};
   private sutSession: TestSutSession<TSnapshot, TEvent> | undefined;
   private referenceSession: TestReferenceSession<TEvent> | undefined;
   private receiver?: SutReceiver<TEvent>;
@@ -2162,14 +2166,11 @@ export class PropertyScenarioRunner<
     };
     if (this.reference) {
       this.referenceSession = await this.reference.create(context);
+      await this.leaveIfAbandoned();
     }
     if (this.sut) {
       this.sutSession = await this.sut.create(context);
-    }
-    if (this.abandoned) {
-      // Given up on while a session was still being created.
-      await this.abandon();
-      this.assertStarted();
+      await this.leaveIfAbandoned();
     }
     const session = this.sutSession;
     if (receive === 'paths' && session?.receive) {
@@ -3652,7 +3653,11 @@ export class PropertyScenarioRunner<
     this.receiver?.stop();
     let timer: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([
-      this.disposeSessions(),
+      // All at once, so one that never settles can't keep the others open.
+      Promise.all([
+        this.disposeSession('sutSession'),
+        this.disposeSession('referenceSession')
+      ]),
       new Promise<void>((resolve) => {
         timer = hostSetTimeout(resolve, ABANDON_GRACE_MS);
       })
@@ -3660,26 +3665,38 @@ export class PropertyScenarioRunner<
     hostClearTimeout(timer);
   }
 
-  private async disposeSessions(): Promise<unknown[]> {
-    const errors: unknown[] = [];
-    const sessions = [this.sutSession, this.referenceSession];
-    this.sutSession = undefined;
-    this.referenceSession = undefined;
-    const context: TestSutDisposeContext = {
-      passed: this.finished,
-      ...(this.failure ? { failure: this.failure } : {})
-    };
-    for (const session of sessions) {
-      const dispose = session?.dispose as
+  /** Ends a run that was given up on while a session was being created. */
+  private async leaveIfAbandoned(): Promise<void> {
+    if (this.abandoned) {
+      await this.abandon();
+      this.assertStarted();
+    }
+  }
+
+  /**
+   * Disposes one session, and resolves with the error that gave, if any. Asked
+   * again, also while the first call is still running, it doesn't dispose the
+   * session twice but waits for the same result.
+   */
+  private disposeSession(
+    kind: 'sutSession' | 'referenceSession'
+  ): Promise<unknown[]> {
+    const session = this[kind];
+    if (session) {
+      this[kind] = undefined;
+      const dispose = session.dispose as
         | ((context: TestSutDisposeContext) => void | Promise<void>)
         | undefined;
-      try {
-        await dispose?.(context);
-      } catch (error) {
-        errors.push(error);
-      }
+      const context: TestSutDisposeContext = {
+        passed: this.finished,
+        ...(this.failure ? { failure: this.failure } : {})
+      };
+      this.disposals[kind] = (async () => dispose?.(context))().then(
+        () => [],
+        (error: unknown) => [error]
+      );
     }
-    return errors;
+    return this.disposals[kind] ?? Promise.resolve([]);
   }
 
   public async dispose(): Promise<void> {
@@ -3699,7 +3716,8 @@ export class PropertyScenarioRunner<
         releaseActiveOutcomeRegistry(this.executionConfig.registry);
       }
     }
-    errors.push(...(await this.disposeSessions()));
+    errors.push(...(await this.disposeSession('sutSession')));
+    errors.push(...(await this.disposeSession('referenceSession')));
     const disposalError = errors.length
       ? new AggregateError(errors, 'Property scenario disposal failed')
       : undefined;
