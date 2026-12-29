@@ -22,6 +22,9 @@ await inspector?.ready;
 await testPaths(cartMachine, {
   events,
   sut: cartSut,
+  // Quantities grow without bound; stop expanding at 2.
+  stopWhen: (snapshot) =>
+    Object.values(snapshot.context.items).some((qty) => qty >= 2),
   inspect: inspector && { inspector: inspector.inspect, stepDelay: 500 }
 });
 
