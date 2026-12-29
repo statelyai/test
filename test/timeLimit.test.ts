@@ -1,5 +1,5 @@
 import * as fc from 'fast-check';
-import { createMachine, types } from 'xstate';
+import { createAsyncLogic, createMachine, setup, types } from 'xstate';
 import { propertyTest } from '../src/index.ts';
 
 const machine = createMachine({
@@ -236,6 +236,97 @@ describe('runs that exceed their time limit', () => {
       )
     ).rejects.toThrow('Property timeout');
     expect(disposeSut).toHaveBeenCalledTimes(1);
-    expect(dispose).toHaveBeenCalledTimes(1);
+    expect(dispose).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ passed: false })
+    );
+  });
+
+  it('do not listen to a disposed session for output', async () => {
+    let finishSend!: () => void;
+    const sent = new Promise<void>((resolve) => (finishSend = resolve));
+    let disposed = false;
+    const receivedLate = vi.fn();
+    await expect(
+      campaign(
+        {
+          create: () => ({
+            send: () => sent,
+            receive: () => {
+              if (disposed) receivedLate();
+              return never();
+            },
+            dispose: () => {
+              disposed = true;
+            }
+          })
+        },
+        { numRuns: 1 }
+      )
+    ).rejects.toThrow('Property timeout');
+    expect(disposed).toBe(true);
+    finishSend();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(receivedLate).not.toHaveBeenCalled();
+  });
+
+  it('leave the outcomes of a later attempt alone when they end late', async () => {
+    const order = setup({
+      schemas: { events: { GO: types<{}>() } },
+      actors: { charge: createAsyncLogic({ run: never }) }
+    }).createMachine({
+      initial: 'idle',
+      states: {
+        idle: { on: { GO: { target: 'charging' } } },
+        charging: {
+          invoke: {
+            src: 'charge',
+            onDone: { target: 'paid' },
+            onError: { target: 'broken' }
+          }
+        },
+        paid: { on: { GO: { target: 'charging' } } },
+        broken: {}
+      }
+    });
+    let finishSend!: () => void;
+    const sent = new Promise<void>((resolve) => (finishSend = resolve));
+    let attempts = 0;
+    let laterSends = 0;
+    const reached = new Set<unknown>();
+    await expect(
+      propertyTest(order, {
+        seed: 1,
+        numRuns: 5,
+        timeout: 200,
+        maxCommands: 20,
+        mode: 'executed',
+        events: { GO: fc.constant({}) },
+        outcomes: { charge: fc.constant({ ok: true as const, output: 1 }) },
+        invariant: ({ snapshot }) => {
+          reached.add(snapshot.value);
+        },
+        sut: {
+          create: async () => {
+            const first = ++attempts === 1;
+            if (attempts === 3) {
+              // The first attempt goes on, and ends, during this one. The
+              // second has no commands: that is what shrinking tries first.
+              finishSend();
+              await new Promise((resolve) => setTimeout(resolve, 20));
+            }
+            let sends = 0;
+            return {
+              send: () => {
+                if (attempts === 3) laterSends++;
+                // Shrinking keeps a send only if another one comes after it.
+                return first && ++sends === 2 ? sent : undefined;
+              }
+            };
+          }
+        }
+      })
+    ).rejects.toThrow('Property timeout');
+    expect(laterSends).toBeGreaterThan(0);
+    expect(reached).not.toContain('broken');
   });
 });

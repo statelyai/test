@@ -2298,8 +2298,10 @@ export class PropertyScenarioRunner<
     const receiver = this.receiver;
     if (!receiver)
       throw new Error('This replay fixture requires a SUT receive hook');
+    this.assertStarted();
     receiver.listen();
     const result = await receiver.take(wait);
+    this.assertStarted();
     if (!result) return false;
     if (result.type === 'error') this.failReceive(result.cause);
 
@@ -3649,8 +3651,19 @@ export class PropertyScenarioRunner<
    * that doesn't settle, or fails, must not hide the time limit.
    */
   public async abandon(): Promise<void> {
-    this.abandoned = true;
-    this.receiver?.stop();
+    if (!this.abandoned) {
+      this.abandoned = true;
+      this.receiver?.stop();
+      if (this.execution) {
+        // The machine must not go on and take outcomes meant for a later run.
+        try {
+          this.execution.stop();
+        } catch {
+          // Like a failing `dispose`, this must not hide the time limit.
+        }
+        releaseActiveOutcomeRegistry(this.executionConfig!.registry);
+      }
+    }
     let timer: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([
       // All at once, so one that never settles can't keep the others open.
@@ -3712,7 +3725,8 @@ export class PropertyScenarioRunner<
         errors.push(error);
       }
       this.execution = undefined;
-      if (this.executionConfig) {
+      // An abandoned run has released it, and a later run may be using it now.
+      if (this.executionConfig && !this.abandoned) {
         releaseActiveOutcomeRegistry(this.executionConfig.registry);
       }
     }
