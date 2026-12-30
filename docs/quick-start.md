@@ -228,7 +228,9 @@ import { testPaths } from '@statelyai/test/paths';
 await testPaths(cartMachine, {
   pathGenerator: 'shortest',
   events: { ADD: () => ({ sku: 'apple' }) },
-  sut: cartSut
+  sut: cartSut,
+  stopWhen: (snapshot) =>
+    Object.values(snapshot.context.items).some((qty) => qty >= 2)
 });
 ```
 

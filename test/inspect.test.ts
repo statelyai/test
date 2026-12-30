@@ -61,10 +61,11 @@ describe('inspect', () => {
     expect(steps().filter((s) => s.startsWith('xstate.init')).length).toBe(
       steps().filter((s) => s === 'xstate.init -> cart (active)').length
     );
-    expect(steps().slice(-3)).toEqual([
+    expect(steps().slice(-4)).toEqual([
       'xstate.init -> cart (active)',
       'NEXT -> payment (active)',
-      'PAY -> done (active)'
+      'PAY -> done (active)',
+      'test.passed -> done (active)'
     ]);
   });
 
@@ -89,7 +90,8 @@ describe('inspect', () => {
       'model NEXT',
       'sut NEXT',
       'model PAY',
-      'sut PAY'
+      'sut PAY',
+      'model test.passed'
     ]);
   });
 
@@ -102,8 +104,9 @@ describe('inspect', () => {
         stepDelay: 40
       }
     });
-    // actor, init, NEXT, PAY
-    expect(at).toHaveLength(4);
+    // actor, init, NEXT, PAY, test.passed
+    expect(at).toHaveLength(5);
+    expect(at[4] - at[3]).toBeGreaterThanOrEqual(35);
     expect(at[2] - at[1]).toBeGreaterThanOrEqual(35);
     expect(at[3] - at[2]).toBeGreaterThanOrEqual(35);
   });
@@ -152,7 +155,7 @@ describe('inspect', () => {
     });
     await testPaths(light, { mode: 'executed', inspect });
     expect(steps()).toContain('xstate.init -> green (active)');
-    expect(steps().at(-1)).toBe('xstate.timer -> red (active)');
+    expect(steps().at(-2)).toBe('xstate.timer -> red (active)');
   });
 
   it('shows what an executed model does on its own, a step at a time', async () => {
@@ -186,7 +189,14 @@ describe('inspect', () => {
       }
     } as never);
     const values = steps().map((step) => step.split(' ')[2]);
-    expect(values).toEqual(['loading', 'waiting', 'slow', 'ready']);
+    expect(values).toEqual([
+      'loading',
+      'waiting',
+      'slow',
+      'ready',
+      'ready'
+    ]);
+    expect(steps().at(-1)).toBe('test.passed -> ready (active)');
     for (let index = 1; index < times.length; index++) {
       expect(times[index] - times[index - 1]).toBeGreaterThanOrEqual(25);
     }
@@ -209,7 +219,7 @@ describe('inspect', () => {
     });
     await testPaths(loader, { mode: 'executed', fromEvents: [], inspect });
     expect(steps()[0]).toBe('xstate.init -> loading (active)');
-    expect(steps().at(-1)).toMatch(/^xstate\.done.* -> ready \(active\)$/);
+    expect(steps().at(-2)).toMatch(/^xstate\.done.* -> ready \(active\)$/);
   });
 
   it('fails in the settled state when the system under test throws', async () => {
@@ -316,6 +326,7 @@ describe('inspect', () => {
       ])
     ).toEqual([
       ['@xstate.actor', 'active'],
+      ['@xstate.transition', 'active'],
       ['@xstate.transition', 'active']
     ]);
   });
@@ -468,8 +479,8 @@ describe('inspect', () => {
       byActor.set(event.actorRef, types);
     }
     expect([...byActor.values()]).toEqual([
-      ['xstate.init', 'NEXT', 'PAY'],
-      ['xstate.init', 'NEXT', 'PAY']
+      ['xstate.init', 'NEXT', 'PAY', 'test.passed'],
+      ['xstate.init', 'NEXT', 'PAY', 'test.passed']
     ]);
   });
 
@@ -631,7 +642,8 @@ describe('inspect', () => {
     expect(remove).toHaveBeenCalledTimes(1);
     expect(stored.steps()).toEqual([
       'xstate.init -> cart (active)',
-      'NEXT -> payment (active)'
+      'NEXT -> payment (active)',
+      'test.passed -> payment (active)'
     ]);
   });
 

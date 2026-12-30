@@ -120,6 +120,13 @@ export {
   withScheduledSut
 } from './scheduler.ts';
 export {
+  withTiming,
+  type TestTimedCall,
+  type TestTiming,
+  type TestTimingOptions,
+  type TimedTestSut
+} from './timing.ts';
+export {
   arbitraryFromSchema,
   eventsFromSchemas,
   mergeEventGenerators
