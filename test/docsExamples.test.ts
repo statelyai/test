@@ -46,7 +46,9 @@ import {
   testCoverageToJSON,
   testPaths,
   withScheduledSut,
-  type TestFixture
+  withTiming,
+  type TestFixture,
+  type TestTimedCall
 } from '../src/index.ts';
 import { getShortestPaths } from 'xstate/graph';
 import { fromEffectSchemas } from '../src/effect-schema.ts';
@@ -846,6 +848,68 @@ describe('docs: How-to guides', () => {
     expect(registered).toHaveLength(parsed.fixtures.length);
     for (const body of bodies) {
       await body();
+    }
+  });
+
+  it('Test concurrency: Delay, reorder and lose calls', async () => {
+    const documentMachine = createMachine({
+      schemas: {
+        context: types<{ latest: number; inFlight: number }>(),
+        events: { SAVE: types<{}>(), RESPONSE: types<{}>() }
+      },
+      context: { latest: 0, inFlight: 0 },
+      on: {
+        SAVE: ({ context }) => ({
+          context: {
+            latest: context.latest + 1,
+            inFlight: context.inFlight + 1
+          }
+        }),
+        RESPONSE: ({ context }) => ({
+          context: { ...context, inFlight: context.inFlight - 1 }
+        })
+      }
+    });
+    const run = (seed: number, maxHold?: number) =>
+      propertyTest(documentMachine, {
+        seed,
+        events: {
+          SAVE: fc.constant({}),
+          RESPONSE: {
+            generate: fc.constant({}),
+            when: ({ snapshot }) => snapshot.context.inFlight > 0
+          }
+        },
+        sut: withTiming(
+          {
+            create: ({ timing }) => {
+              let stored = 0;
+              let edits = 0;
+              const requests: TestTimedCall<void>[] = [];
+              return {
+                send: async (event) => {
+                  if (event.type === 'SAVE') {
+                    const edit = ++edits;
+                    requests.push(
+                      timing.call(() => void (stored = edit), 'PUT')
+                    );
+                  } else {
+                    await requests.shift()!.finish();
+                  }
+                },
+                read: () => (requests.length ? 'saving' : stored)
+              };
+            },
+            projectModel: ({ context }) =>
+              context.inFlight ? 'saving' : context.latest
+          },
+          { maxHold }
+        )
+      });
+    for (let seed = 1; seed <= 10; seed++) {
+      await expect(run(seed)).rejects.toThrow('Timing of held calls:');
+      // Sent straight to the server, requests arrive in order.
+      await run(seed, 0);
     }
   });
 
