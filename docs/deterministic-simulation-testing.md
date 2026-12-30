@@ -126,6 +126,7 @@ Build a runtime with `TestClock.layer()` for each run, and move it with `TestClo
 ```ts
 import { Effect, Fiber, ManagedRuntime } from "effect";
 import * as TestClock from "effect/testing/TestClock";
+import type { SnapshotFrom } from "xstate";
 
 const sut = {
   create: () => {
@@ -157,7 +158,8 @@ const sut = {
       dispose: () => runtime.dispose(),
     };
   },
-  projectModel: (snapshot) => snapshot.context,
+  projectModel: (snapshot: SnapshotFrom<typeof autosaveMachine>) =>
+    snapshot.context,
 };
 ```
 
@@ -170,9 +172,13 @@ const sut = {
 [tear](https://github.com/anomalyco/tear) runs test files on a deterministic runtime: timers, `Date`, `Math.random`, SQLite, and the loopback network are virtual. Wrap the SUT in `withTearSut()` to seed it for each run and move its clock:
 
 ```ts
+import type { EventFrom, SnapshotFrom } from "xstate";
 import { withTearSut } from "@statelyai/test/tear";
 
-const sut = withTearSut({
+const sut = withTearSut<
+  SnapshotFrom<typeof autosaveMachine>,
+  EventFrom<typeof autosaveMachine>
+>({
   create: () => {
     const app = new Autosave();
     return {
