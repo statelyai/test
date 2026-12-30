@@ -37,7 +37,15 @@ appear without waiting, so the failure is reported right away. To show every
 step without a delay, pass `inspect: inspector.inspect`.
 
 The model appears as one actor that restarts for every run, also across calls
-that share an inspector and a machine. A failing run ends
+that share an inspector and a machine. Each step is normally shown just before
+your app performs it, so the latest step is the one being run. With `concurrency` above 1
+(pure mode only), your app receives all the events of a
+[concurrent round](./concurrency.md) before the steps of that round are shown.
+While more than one order of a round's events still fits, the runner also waits
+for `send()` to finish for each later event before showing its step. Steps
+caused by advancing the clock are shown after your app's clock has advanced.
+A run that passes ends with
+a `test.passed` event. A failing run ends
 with a `test.failed` event, in the state it failed in. So does a run that
 `interruptAfterTimeLimit` cuts off, even when the test passes, and a
 `replayTest()` call that throws `ReplayNotReproducedError`. Runs that shrink the

@@ -211,7 +211,8 @@ export class ModelInspector {
   /**
    * Ends the run. A run that passed shows every step at its pace first. One that
    * did not shows the steps left right away, so the failure is not held up, and
-   * marks the model as failed in `snapshot`, the state it reached.
+   * marks the model as failed in `snapshot`, the state it reached. Either way,
+   * the last event tells the inspector that no step is running any more.
    */
   public async end({
     passed,
@@ -225,7 +226,10 @@ export class ModelInspector {
     if (passed) await this.pace();
     const { model } = this;
     if (!model) return;
-    if (!passed) {
+    if (passed) {
+      const last = snapshot ?? model.snapshot;
+      if (last) this.show(model, { type: 'test.passed' }, last, [], []);
+    } else {
       for (const show of this.queue.splice(0)) show();
       this.show(
         model,
