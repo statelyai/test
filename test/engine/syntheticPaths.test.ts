@@ -199,4 +199,38 @@ describe('paths that contain synthetic events', () => {
       })
     ).rejects.toThrow('path diverged at step 1');
   });
+
+  it('stubs an actor whose result arrives after it was stopped', async () => {
+    let calls = 0;
+    const cancel = createMachine({
+      schemas: { events: { GO: types<{}>(), RESET: types<{}>() } },
+      actors: {
+        load: createAsyncLogic({
+          run: async (): Promise<string> => {
+            calls++;
+            return 'real';
+          }
+        })
+      },
+      initial: 'idle',
+      states: {
+        idle: { on: { GO: { target: 'loading' } } },
+        loading: {
+          on: { RESET: { target: 'idle' } },
+          invoke: { id: 'r', src: 'load', onDone: { target: 'done' } }
+        },
+        done: {}
+      }
+    });
+    const { results } = await testPaths(cancel, {
+      mode: 'executed',
+      fromEvents: [
+        { type: 'GO' },
+        { type: 'RESET' },
+        { type: 'xstate.done.actor', actorId: 'r' }
+      ]
+    });
+    expect(results[0].path.state.value).toBe('idle');
+    expect(calls).toBe(0);
+  });
 });

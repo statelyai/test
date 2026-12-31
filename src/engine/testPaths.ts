@@ -1285,9 +1285,11 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
   >();
   const ignoredSteps = new WeakSet<object>();
   const labelSuppliedOutcome = (
-    step: StatePath<TSnapshot, TEvent>['steps'][number],
-    previous: TSnapshot | undefined
+    steps: StatePath<TSnapshot, TEvent>['steps'],
+    index: number
   ) => {
+    const step = steps[index];
+    const previous = steps[index - 1]?.state;
     const { type, actorId, output, error } = step.event as AnyEventObject;
     if (
       !previous ||
@@ -1296,7 +1298,9 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
     ) {
       return;
     }
-    const src = getInvokeSources(previous).find(([id]) => id === actorId)?.[1];
+    const findSource = (snapshot: TSnapshot) =>
+      getInvokeSources(snapshot).find(([id]) => id === actorId)?.[1];
+    const src = findSource(previous);
     if (
       src === undefined ||
       isStaleActorResult(step.event, step.state, previous)
@@ -1304,9 +1308,14 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
       // The model ignored the result, such as one for an invoke that ended.
       if (step.state === previous) {
         ignoredSteps.add(step);
-        if (src !== undefined) {
-          // The path still controls this actor, so its service must not run.
-          stubbedSources.add(src);
+        // The path still controls this actor, so its service must not run, even
+        // if the actor was stopped before the result.
+        for (let earlier = index - 1; earlier >= 0; earlier--) {
+          const controlled = findSource(steps[earlier].state);
+          if (controlled !== undefined) {
+            stubbedSources.add(controlled);
+            break;
+          }
         }
       }
     } else {
@@ -1329,7 +1338,7 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
       }
       if (isInternalEventType(type)) {
         if (mode === 'executed') {
-          labelSuppliedOutcome(step, path.steps[index - 1]?.state);
+          labelSuppliedOutcome(path.steps, index);
         }
         const resolved =
           outcomeByStep.get(step) ??
