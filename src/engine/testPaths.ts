@@ -1294,8 +1294,12 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
     const findInvoke = (snapshot: TSnapshot) =>
       getInvokes(snapshot).find(({ id }) => id === actorId);
     // Without a name there is nothing to stub, so the real service would run.
+    // `replay: 'only'` runs no planned path, so it has no service to protect.
     const rejectUnregistered = () => {
-      if (options.paths || options.fromEvents) {
+      if (
+        (options.paths || options.fromEvents) &&
+        options.failures?.replay !== 'only'
+      ) {
         throw new Error(
           `Cannot stub actor "${actorId}" for the \`${type}\` event at step ${index}. Register its logic by name in the machine's \`actors\`.`
         );
