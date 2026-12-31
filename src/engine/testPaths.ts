@@ -46,7 +46,12 @@ import {
   getSimplePaths,
   serializeSnapshot
 } from 'xstate/graph';
-import type { PathGenerator, StatePath, TraversalOptions } from 'xstate/graph';
+import type {
+  PathGenerator,
+  StatePath,
+  TraversalEvent,
+  TraversalOptions
+} from 'xstate/graph';
 
 export type { TestCoverOptions, TestCoverStep } from './coverPaths.ts';
 
@@ -110,7 +115,8 @@ export interface TestPathRunResult<
   TSnapshot extends Snapshot<unknown>,
   TEvent extends EventObject
 > {
-  readonly path: StatePath<TSnapshot, TEvent>;
+  /** Its steps can include invoke results and delays, as well as `TEvent`. */
+  readonly path: StatePath<TSnapshot, TraversalEvent<TSnapshot, TEvent>>;
   readonly passed: boolean;
   readonly error?: unknown;
 }
@@ -133,7 +139,10 @@ interface PathOptions<
    * Paths to execute. Defaults to the shortest paths through the machine, or
    * to whatever `pathGenerator` produces.
    */
-  readonly paths?: readonly StatePath<TSnapshot, TEvent>[];
+  readonly paths?: readonly StatePath<
+    TSnapshot,
+    TraversalEvent<TSnapshot, TEvent>
+  >[];
   /**
    * `'shortest'` (the default), `'simple'`, `'edges'`, or a custom
    * {@link PathGenerator}. `'events'` is implied by `fromEvents`.
@@ -161,14 +170,14 @@ interface PathOptions<
         }) => boolean);
   };
   /** Executes a single path built from this literal event sequence. */
-  readonly fromEvents?: readonly TEvent[];
+  readonly fromEvents?: readonly TraversalEvent<TSnapshot, TEvent>[];
   /** Rejects events the machine cannot handle in a fromEvents replay. */
   readonly strictReplay?:
     | true
     | {
         readonly allowUnhandled: (context: {
           snapshot: TSnapshot;
-          event: TEvent;
+          event: TraversalEvent<TSnapshot, TEvent>;
         }) => boolean;
       };
   /** Plans walks that cover every named step pattern before executing them. */
@@ -318,6 +327,13 @@ interface PathRunPlan<TSnapshot extends Snapshot<unknown>> {
     object,
     { readonly src: string; readonly outcome: TestActorOutcome }
   >;
+  /** Outcomes of supplied invoke results, by path step. */
+  readonly outcomeByStep: WeakMap<
+    object,
+    { readonly src: string; readonly outcome: TestActorOutcome }
+  >;
+  /** Supplied invoke results that the model ignored. There is nothing to drive. */
+  readonly ignoredSteps: WeakSet<object>;
   /** Traversal state identity; a step passes when both sides serialize equal. */
   readonly serialize: (snapshot: TSnapshot) => string;
   /** Renders a snapshot in divergence messages. */
@@ -548,9 +564,24 @@ function createPathAdapter<
             const describeStatus = () =>
               `the model is ${plan.format(runner.getSnapshot())}`;
             if (plan.mode === 'executed') {
-              const resolved = plan.outcomeByEvent.get(
-                event as unknown as object
-              );
+              if (plan.ignoredSteps.has(step)) {
+                // Nothing to drive, but an actor may have moved the model on
+                // its own while the run started.
+                if (
+                  plan.serialize(runner.getSnapshot()) !==
+                  plan.serialize(step.state)
+                ) {
+                  diverge(
+                    `expected ${plan.format(step.state)}, got ${plan.format(
+                      runner.getSnapshot()
+                    )}`
+                  );
+                }
+                continue;
+              }
+              const resolved =
+                plan.outcomeByStep.get(step) ??
+                plan.outcomeByEvent.get(event as unknown as object);
               if (resolved) {
                 // The invoke source is stubbed, so the step resolves it with
                 // the outcome traversal took this branch for.
@@ -941,6 +972,21 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
     ...Object.keys(exactCases ?? {}),
     ...Object.keys(probes ?? {})
   ];
+  /** The active invokes of a snapshot. Inline actor logic has no `src`. */
+  const getInvokes = (snapshot: TSnapshot) => {
+    const { nodes = [] } = snapshot as unknown as {
+      nodes?: readonly {
+        invoke?: readonly { id: string; src: string | undefined }[];
+      }[];
+    };
+    return nodes.flatMap((stateNode) => stateNode.invoke ?? []);
+  };
+  /** The active invokes of registered sources, as `[id, src]`. */
+  const getInvokeSources = (snapshot: TSnapshot): [string, string][] =>
+    // Only registered sources have a key to declare outcomes under.
+    getInvokes(snapshot).flatMap(({ id, src }): [string, string][] =>
+      src === undefined ? [] : [[id, src]]
+    );
   const traversalEvents = (snapshot: TSnapshot): readonly TEvent[] => {
     // A machine's own events exclude anything only a wildcard (`'*'`) handler
     // accepts, so the declared types are unioned in rather than replaced.
@@ -948,19 +994,8 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
     const internal: TEvent[] = [];
     const afterEvents: TEvent[] = [];
     if (typeof (snapshot as { nodes?: unknown }).nodes === 'object') {
-      for (const stateNode of (
-        snapshot as unknown as {
-          nodes: readonly {
-            invoke?: readonly { id: string; src: string | undefined }[];
-          }[];
-        }
-      ).nodes) {
-        for (const invokeDef of stateNode.invoke ?? []) {
-          // Only registered sources have a key to declare outcomes under.
-          if (invokeDef.src !== undefined) {
-            invokeSrcById.set(invokeDef.id, invokeDef.src);
-          }
-        }
+      for (const [id, src] of getInvokeSources(snapshot)) {
+        invokeSrcById.set(id, src);
       }
       for (const event of getAllOwnEvents(snapshot as never)) {
         const { type } = event as AnyEventObject;
@@ -1145,7 +1180,7 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
       }
     } else if (options.paths) {
       pathGeneratorKind = 'custom';
-      paths = options.paths;
+      paths = options.paths as readonly StatePath<TSnapshot, TEvent>[];
     } else if (options.fromEvents) {
       const { fromEvents, strictReplay } = options;
       if (strictReplay && !isMachineLogic(testLogic)) {
@@ -1158,10 +1193,10 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
       paths = generatePaths(() =>
         getPathsFromEvents(
           testLogic,
-          [...fromEvents],
+          [...fromEvents] as TEvent[],
           fromEventsOptions as never
         )
-      );
+      ) as readonly StatePath<TSnapshot, TEvent>[];
       if (strictReplay) {
         const path = paths[0];
         if (!path) {
@@ -1194,14 +1229,14 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
         const pathGenerator = options.pathGenerator;
         generated = generatePaths(() =>
           pathGenerator(testLogic, traversalOptions as never)
-        );
+        ) as readonly StatePath<TSnapshot, TEvent>[];
       } else {
         pathGeneratorKind = options.pathGenerator ?? 'shortest';
         generated = generatePaths(() =>
           pathGeneratorKind === 'simple'
             ? getSimplePaths(testLogic, traversalOptions as never)
             : getShortestPaths(testLogic, traversalOptions as never)
-        );
+        ) as readonly StatePath<TSnapshot, TEvent>[];
       }
       paths = options.allowDuplicatePaths
         ? generated
@@ -1230,25 +1265,133 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
   const extraEvents: Record<string, unknown> = {};
   /** Invoke sources a path resolves, so executed mode can stub them. */
   const stubbedSources = new Set<string>();
+  /**
+   * Generated invoke results already carry their outcome. One from `paths` or
+   * `fromEvents` gets it here, so executed mode can stub the invoked source.
+   * It is stored per step: paths can share an event object, and its `actorId`
+   * can name a different source in each state.
+   */
+  const outcomeByStep = new WeakMap<
+    object,
+    { readonly src: string; readonly outcome: TestActorOutcome }
+  >();
+  const ignoredSteps = new WeakSet<object>();
+  const labelSuppliedOutcome = (
+    steps: StatePath<TSnapshot, TEvent>['steps'],
+    index: number
+  ) => {
+    const step = steps[index];
+    const previous = steps[index - 1]?.state;
+    const { type, actorId, sessionId, output, error } =
+      step.event as AnyEventObject;
+    if (
+      !previous ||
+      outcomeByEvent.has(step.event) ||
+      (type !== DONE_ACTOR_EVENT && type !== ERROR_ACTOR_EVENT)
+    ) {
+      return;
+    }
+    const findInvoke = (snapshot: TSnapshot) =>
+      getInvokes(snapshot).find(({ id }) => id === actorId);
+    // Without a name there is nothing to stub, so the real service would run.
+    // `replay: 'only'` runs no planned path, so it has no service to protect.
+    const rejectUnregistered = () => {
+      if (
+        (options.paths || options.fromEvents) &&
+        options.failures?.replay !== 'only'
+      ) {
+        throw new Error(
+          `Cannot stub actor "${actorId}" for the \`${type}\` event at step ${index}. Register its logic by name in the machine's \`actors\`.`
+        );
+      }
+    };
+    const src = findInvoke(previous)?.src;
+    const ignored = step.state === previous;
+    const getSession = (snapshot: TSnapshot) =>
+      (
+        snapshot as unknown as {
+          children?: Record<string, { sessionId?: string } | undefined>;
+        }
+      ).children?.[actorId]?.sessionId;
+    if (
+      src === undefined ||
+      // The result belongs to an earlier incarnation of the actor.
+      (ignored &&
+        sessionId !== undefined &&
+        sessionId !== getSession(previous))
+    ) {
+      // The model ignored the result, such as one for an invoke that ended.
+      if (ignored) {
+        ignoredSteps.add(step);
+        // The path still controls this actor, so its service must not run, even
+        // if the actor was stopped before the result.
+        const earlier = steps
+          .slice(0, index)
+          .reverse()
+          .filter(({ state }) => findInvoke(state));
+        // Another invoke can have reused the id, so prefer the result's own
+        // session.
+        const controlled =
+          earlier.find(
+            ({ state }) =>
+              sessionId !== undefined && sessionId === getSession(state)
+          ) ?? earlier[0];
+        if (controlled) {
+          const controlledSrc = findInvoke(controlled.state)!.src;
+          if (controlledSrc === undefined) {
+            rejectUnregistered();
+          } else {
+            stubbedSources.add(controlledSrc);
+          }
+        }
+      } else {
+        rejectUnregistered();
+      }
+    } else {
+      outcomeByStep.set(step, {
+        src,
+        outcome:
+          type === DONE_ACTOR_EVENT ? { ok: true, output } : { ok: false, error }
+      });
+    }
+  };
   for (const path of paths) {
-    for (const step of path.steps) {
+    for (const [index, step] of path.steps.entries()) {
       const { type } = step.event;
       if (
         type === XSTATE_INIT ||
-        declaredTypes.has(type) ||
         caseIds.has(step.event as unknown as object)
       ) {
         continue;
       }
-      if (isInternalEventType(type)) {
-        const resolved = outcomeByEvent.get(step.event as unknown as object);
+      // A declared event is ordinary input for the SUT, unless it is the result
+      // of an invoke in this path. The path controls that actor.
+      if (
+        declaredTypes.has(type) &&
+        !(
+          mode === 'executed' &&
+          (type === DONE_ACTOR_EVENT || type === ERROR_ACTOR_EVENT) &&
+          path.steps
+            .slice(0, index)
+            .some(({ state }) =>
+              getInvokes(state).some(
+                ({ id }) => id === (step.event as AnyEventObject).actorId
+              )
+            )
+        )
+      ) {
+        continue;
+      }
+      if (mode === 'executed' && isInternalEventType(type)) {
+        labelSuppliedOutcome(path.steps, index);
+        const resolved =
+          outcomeByStep.get(step) ??
+          outcomeByEvent.get(step.event as unknown as object);
         if (resolved) {
           stubbedSources.add(resolved.src);
         }
-        if (mode === 'executed') {
-          // Driven as an `outcome` or `advance` command, not sent as an event.
-          continue;
-        }
+        // Driven as an `outcome` or `advance` command, not sent as an event.
+        continue;
       }
       extraEvents[type] = { generate: undefined };
     }
@@ -1261,6 +1404,8 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
   const adapter = createPathAdapter(paths, caseIds, results, {
     mode,
     outcomeByEvent,
+    outcomeByStep,
+    ignoredSteps,
     serialize: (snapshot) => identity(snapshot, undefined, undefined),
     format: (snapshot) => {
       try {
