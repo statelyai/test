@@ -134,7 +134,12 @@ describe('executed property mode', () => {
     const fixture = failure.fixture as TestFixture;
     expect(fixture.mode).toBe('executed');
     expect(fixture.outcomes).toEqual([
-      { src: 'fetcher', occurrence: 0, outcome: { ok: true, output: 42 } }
+      {
+        src: 'fetcher',
+        actorId: 'fetch.loading:0',
+        occurrence: 0,
+        outcome: { ok: true, output: 42 }
+      }
     ]);
 
     realCalls = 0;

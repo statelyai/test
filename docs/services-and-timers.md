@@ -158,6 +158,26 @@ const paths = getShortestPaths(orderMachine, {
 await testPaths(orderMachine, { mode: 'executed', paths });
 ```
 
+When several running actors share a source, `actorId` decides which one gets
+the result.
+
+`propertyTest()` accepts the same paths as `frontiers`. In executed mode,
+declare the sources they resolve in `outcomes`. The frontier's own results are
+used up to its end, and generated ones after it:
+
+```ts
+await propertyTest(orderMachine, {
+  mode: 'executed',
+  outcomes: { chargeCard: fc.constant({ ok: true as const, output: { id: 'ch_2' } }) },
+  events: { SUBMIT: fc.constant({}) },
+  frontiers: paths
+});
+```
+
+A source that is not in `outcomes` runs its real actor. The run fails with
+`Frontier not reached` if that leads to a different state. It also fails if a
+path takes a delay before one that is due earlier.
+
 In executed mode, the runner also calls `session.advance(ms)` with the same
 amount before it compares the SUT with the model, so a SUT on fake timers or a
 deterministic simulation runtime keeps time with the model. Events the hook

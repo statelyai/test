@@ -201,7 +201,7 @@ In addition to the shared options:
 | `until` | none | Stop condition. See below. Enables batching. |
 | `batchRuns` | `25` | Runs per batch when batching. |
 | `maxRuns` | `100` | Total runs when batching. In `@statelyai/test`, defaults to `numRuns` when that is set. |
-| `frontiers` | none | An array of paths, `{ paths, select?, runsPerFrontier? }`, `'auto'`, `{ strategy: 'uncovered', maxFrontiers?, runsPerFrontier?, limit? }`, or `{ strategy: 'target', maxFrontiers?, runsPerFrontier? }`. |
+| `frontiers` | none | Paths to start runs from, which [can contain invoke results and delays](./services-and-timers.md#test-delayed-transitions): an array, `{ paths, select?, runsPerFrontier? }`, `'auto'`, `{ strategy: 'uncovered', maxFrontiers?, runsPerFrontier?, limit? }`, or `{ strategy: 'target', maxFrontiers?, runsPerFrontier? }`. |
 | `swarm` | `false` | `true`, or `{ minCases?, seed? }`. |
 | `offModelRatio` | none | Share of off-model steps (0 to 1) each run steers toward. See [Events](./events.md). |
 | `concurrency` | `1` | Most events per concurrent round (2 to 4). Needs `mode: 'pure'`. See [Test concurrency](./concurrency.md). |
@@ -289,7 +289,9 @@ runner sends that event. Configure payload generation in the runner's
 `reference` has the same structure: `create()` returns
 `{ transition(event), read(), stop?, dispose? }`, and `projectModel` is
 required. `projectReference(observed)` optionally normalizes what the
-reference's `read()` returns before the comparison.
+reference's `read()` returns before the comparison. `transition()` receives only the
+events a run sends. In executed mode it does not receive invoke results or
+delays, including those in `frontiers`.
 
 ## Temporal properties
 
@@ -406,7 +408,7 @@ interface TestFixture {
   temporalFailure?: { type; id; description?; within?; atStep: number };
   swarm?: string[];
   mode?: 'pure' | 'executed';
-  outcomes?: { src: string; occurrence: number; outcome: TestActorOutcome }[];
+  outcomes?: { src: string; actorId?: string; occurrence: number; outcome: TestActorOutcome }[];
   stubs?: string[]; // invoke sources the run stubbed, resolved or not
 }
 ```
@@ -417,7 +419,8 @@ Errors in commands and outcomes are recorded as
 
 A `TestCommand` is `{ type: 'event', event, phase, origin, caseId? }`,
 `{ type: 'advance', milliseconds, deliveredEvents }`,
-`{ type: 'checkpoint', label? }`, `{ type: 'outcome', src, outcome }`, or
+`{ type: 'checkpoint', label? }`,
+`{ type: 'outcome', src, actorId?, outcome }`, or
 `{ type: 'stop' }`. Received output events have `origin: 'receive'`. A
 failed receive is recorded as a `receive` command. Events delivered by a SUT
 clock appear twice: in the
@@ -470,7 +473,8 @@ Each run:
    then `await runner.runGenerated(type, generated, caseId)`), a command
    (`runner.canRunCommand(true)`, then `advance(ms)`, `checkpoint(label)`, or
    `stop()`), or an outcome (`runner.canRunOutcome()`, then
-   `outcome(src, outcome)`).
+   `outcome(src, outcome)`). An outcome goes to the oldest waiting actor of
+   `src`.
 3. `await runner.finish()`. It drains pending temporal obligations, so it can
    run more steps and throw.
 4. `await runner.dispose()`, always.
