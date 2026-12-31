@@ -1164,7 +1164,8 @@ export interface TestFailureExtras {
 /**
  * Thrown by `propertyTest()`, `testPaths()`, and `replayTest()` when an
  * oracle or a SUT send fails. Carries the trace, a portable replay fixture,
- * and the coverage accumulated up to the failure.
+ * and the coverage accumulated up to the failure. `replayTest()` resolves with
+ * it instead when it reproduces the failure it expects.
  * @experimental
  */
 export class ModelTestFailureError<
@@ -6370,62 +6371,89 @@ export class ReplayNotReproducedError extends Error {
   }
 }
 
+/** @experimental */
+export interface ReplayTestOptions<TSource extends ActorLogic<any, any, any>> {
+  readonly invariant?: TestInvariant<
+    SnapshotFromSource<TSource>,
+    EventFromSource<TSource>
+  >;
+  readonly temporal?: readonly TestTemporal<
+    SnapshotFromSource<TSource>,
+    EventFromSource<TSource>
+  >[];
+  readonly reference?: TestReference<
+    SnapshotFromSource<TSource>,
+    EventFromSource<TSource>
+  >;
+  readonly sut?: TestSut<
+    SnapshotFromSource<TSource>,
+    EventFromSource<TSource>
+  >;
+  readonly states?: TestStateAssertions<
+    SnapshotFromSource<TSource>,
+    EventFromSource<TSource>
+  >;
+  readonly restoreSnapshot?: (
+    snapshot: unknown
+  ) => SnapshotFromSource<TSource>;
+  /** See the `formatSnapshot` option of `propertyTest()`. */
+  readonly formatSnapshot?: (
+    snapshot: SnapshotFromSource<TSource>
+  ) => unknown;
+  /** See the `inspect` option of `propertyTest()`. */
+  readonly inspect?: TestInspector | TestInspectOptions;
+  /**
+   * Defaults to the mode recorded in the fixture. In `'executed'` mode the
+   * replay drives a real actor, and every invoke source the fixture
+   * recorded an outcome for is replaced by a stub that replays those
+   * outcomes, so no real service is called.
+   */
+  readonly mode?: TestMode;
+  /** Actor logic to provide before replaying. Executed mode only. */
+  readonly actors?: Readonly<Record<string, ActorLogic<any, any, any>>>;
+  /**
+   * `'failure'` (the default) expects the fixture to reproduce its recorded
+   * failure. Resolves with that failure, and throws
+   * {@link ReplayNotReproducedError} when nothing fails. A failure at a
+   * different step than the recorded one is thrown. `'pass'` expects the whole
+   * timeline to replay cleanly. Resolves with the trace, and throws any failure.
+   */
+  readonly expect?: 'failure' | 'pass';
+}
+
 /**
  * Replays a {@link TestFixture} without a generator. Resolves with the
- * replayed trace; see the `expect` option for how failures are reported.
+ * reproduced failure, or with the replayed trace when `expect` is `'pass'`.
  * @experimental
  */
 export async function replayTest<TSource extends ActorLogic<any, any, any>>(
   source: TSource,
   fixture: TestFixture | LegacyPortablePropertyReplayFixture,
-  options: {
-    readonly invariant?: TestInvariant<
-      SnapshotFromSource<TSource>,
-      EventFromSource<TSource>
-    >;
-    readonly temporal?: readonly TestTemporal<
-      SnapshotFromSource<TSource>,
-      EventFromSource<TSource>
-    >[];
-    readonly reference?: TestReference<
-      SnapshotFromSource<TSource>,
-      EventFromSource<TSource>
-    >;
-    readonly sut?: TestSut<
-      SnapshotFromSource<TSource>,
-      EventFromSource<TSource>
-    >;
-    readonly states?: TestStateAssertions<
-      SnapshotFromSource<TSource>,
-      EventFromSource<TSource>
-    >;
-    readonly restoreSnapshot?: (
-      snapshot: unknown
-    ) => SnapshotFromSource<TSource>;
-    /** See the `formatSnapshot` option of `propertyTest()`. */
-    readonly formatSnapshot?: (
-      snapshot: SnapshotFromSource<TSource>
-    ) => unknown;
-    /** See the `inspect` option of `propertyTest()`. */
-    readonly inspect?: TestInspector | TestInspectOptions;
-    /**
-     * Defaults to the mode recorded in the fixture. In `'executed'` mode the
-     * replay drives a real actor, and every invoke source the fixture
-     * recorded an outcome for is replaced by a stub that replays those
-     * outcomes, so no real service is called.
-     */
-    readonly mode?: TestMode;
-    /** Actor logic to provide before replaying. Executed mode only. */
-    readonly actors?: Readonly<Record<string, ActorLogic<any, any, any>>>;
-    /**
-     * `'failure'` (the default) expects the fixture to reproduce its recorded
-     * failure, and throws {@link ReplayNotReproducedError} when it
-     * does not. `'pass'` expects the whole timeline to replay cleanly, and
-     * lets any property failure through.
-     */
-    readonly expect?: 'failure' | 'pass';
-  }
-): Promise<TestTrace<SnapshotFromSource<TSource>, EventFromSource<TSource>>> {
+  options: ReplayTestOptions<TSource> & { readonly expect: 'pass' }
+): Promise<TestTrace<SnapshotFromSource<TSource>, EventFromSource<TSource>>>;
+export async function replayTest<TSource extends ActorLogic<any, any, any>>(
+  source: TSource,
+  fixture: TestFixture | LegacyPortablePropertyReplayFixture,
+  options: ReplayTestOptions<TSource> & { readonly expect?: 'failure' }
+): Promise<
+  ModelTestFailureError<SnapshotFromSource<TSource>, EventFromSource<TSource>>
+>;
+export async function replayTest<TSource extends ActorLogic<any, any, any>>(
+  source: TSource,
+  fixture: TestFixture | LegacyPortablePropertyReplayFixture,
+  options: ReplayTestOptions<TSource>
+): Promise<
+  | TestTrace<SnapshotFromSource<TSource>, EventFromSource<TSource>>
+  | ModelTestFailureError<SnapshotFromSource<TSource>, EventFromSource<TSource>>
+>;
+export async function replayTest<TSource extends ActorLogic<any, any, any>>(
+  source: TSource,
+  fixture: TestFixture | LegacyPortablePropertyReplayFixture,
+  options: ReplayTestOptions<TSource>
+): Promise<
+  | TestTrace<SnapshotFromSource<TSource>, EventFromSource<TSource>>
+  | ModelTestFailureError<SnapshotFromSource<TSource>, EventFromSource<TSource>>
+> {
   const mode: TestMode =
     options.mode ??
     (fixture.formatVersion === 2 ? fixture.mode : undefined) ??
@@ -6593,6 +6621,17 @@ export async function replayTest<TSource extends ActorLogic<any, any, any>>(
   } catch (error) {
     if (error instanceof ReplayNotReproducedError) {
       await runner.failInspection(error);
+    }
+    if (
+      options.expect !== 'pass' &&
+      error instanceof ModelTestFailureError &&
+      // A failure at another step is not the recorded one.
+      (failedAt === undefined || error.fixture?.failedAt === failedAt)
+    ) {
+      return error as unknown as ModelTestFailureError<
+        SnapshotFromSource<TSource>,
+        EventFromSource<TSource>
+      >;
     }
     throw error;
   } finally {

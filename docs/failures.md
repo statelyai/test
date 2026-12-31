@@ -13,20 +13,23 @@ that failed. A `testPaths()` path that diverges from its planned states has no
 Save the fixture, and replay it with `replayTest()`:
 
 ```ts
-import { ModelTestFailureError, replayTest, type TestFixture } from '@statelyai/test';
+import { replayTest, type TestFixture } from '@statelyai/test';
 import fixture from './cart-failure.json';
 
-test('regression: removing an item', async () => {
-  await expect(
-    replayTest(cartMachine, fixture as TestFixture, { sut: cartSut })
-  ).rejects.toBeInstanceOf(ModelTestFailureError);
+test('removing an item still fails', async () => {
+  await replayTest(cartMachine, fixture as TestFixture, { sut: cartSut });
 });
 ```
 
-`replayTest()` stops at the recorded failing step and throws the reproduced
-failure. When the failure no longer happens, it throws
-`ReplayNotReproducedError`. Pass `expect: 'pass'` to require that the whole
-fixture replays without failing, which is how a fixed regression is kept:
+By default (`expect: 'failure'`), `replayTest()` expects the recorded failure
+to happen again. It stops at the recorded failing step and resolves with the
+reproduced `ModelTestFailureError`, so you can log its `message` or check its
+`cause`. When nothing fails, it throws `ReplayNotReproducedError`. When the
+replay fails at a different step, it throws that failure, because it is not the
+recorded one.
+
+Once the bug is fixed, pass `expect: 'pass'` to keep the fixture as a
+regression test. The whole fixture must then replay without failing:
 
 ```ts
 await replayTest(cartMachine, fixture as TestFixture, {

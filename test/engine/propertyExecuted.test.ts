@@ -145,7 +145,7 @@ describe('executed property mode', () => {
           throw new Error('reached success');
         }
       }
-    }).catch((cause) => cause as Error);
+    });
 
     expect(replayError).toBeInstanceOf(ModelTestFailureError);
     expect(realCalls).toBe(0);

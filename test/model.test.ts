@@ -136,7 +136,7 @@ describe('standalone test models', () => {
     expect(failure).toMatchObject(disagreement);
 
     const fixture: TestFixture = JSON.parse(JSON.stringify(failure.fixture));
-    await expect(model.replay(fixture, { sut })).rejects.toMatchObject(
+    await expect(model.replay(fixture, { sut })).resolves.toMatchObject(
       disagreement
     );
     await expect(

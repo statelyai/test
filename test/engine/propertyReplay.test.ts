@@ -52,18 +52,18 @@ describe('replayTest', () => {
     }
     expect(failure.fixture).toMatchObject({ formatVersion: 2 });
 
-    const replayed = (await replayTest(counterMachine, failure.fixture!, {
+    const replayed = await replayTest(counterMachine, failure.fixture!, {
       invariant: failingInvariant
-    }).catch((error) => error)) as ModelTestFailureError;
+    });
 
     expect(replayed).toBeInstanceOf(ModelTestFailureError);
     expect(replayed.trace.steps).toHaveLength(failure.trace.steps.length);
   });
 
   it('migrates a formatVersion 1 fixture', async () => {
-    const replayed = (await replayTest(counterMachine, legacyFixture, {
+    const replayed = await replayTest(counterMachine, legacyFixture, {
       invariant: failingInvariant
-    }).catch((error) => error)) as ModelTestFailureError;
+    });
 
     expect(replayed).toBeInstanceOf(ModelTestFailureError);
     expect(replayed.trace.steps).toHaveLength(1);
@@ -72,7 +72,7 @@ describe('replayTest', () => {
   });
 
   it('migrates prefix events from a formatVersion 1 fixture', async () => {
-    const replayed = (await replayTest(
+    const replayed = await replayTest(
       counterMachine,
       {
         ...legacyFixture,
@@ -81,7 +81,7 @@ describe('replayTest', () => {
         failedAt: 2
       },
       { invariant: failingInvariant }
-    ).catch((error) => error)) as ModelTestFailureError;
+    );
 
     expect(replayed).toBeInstanceOf(ModelTestFailureError);
     expect(replayed.trace.prefixEvents).toEqual([{ type: 'INC', value: 3 }]);
@@ -137,5 +137,43 @@ describe('replayTest', () => {
     ).rejects.toThrow(
       'Property replay did not reproduce the recorded failure at step 1'
     );
+  });
+
+  it('throws a failure at another step than the recorded one', async () => {
+    const events = [1, 1, 1].map((value) => ({ type: 'INC', value }));
+    const replay = (failsAt: number) =>
+      replayTest(
+        counterMachine,
+        { ...legacyFixture, events, failedAt: 2 },
+        {
+          invariant: ({ snapshot }) => {
+            if (snapshot.context.count === failsAt) {
+              throw new Error(`count is ${failsAt}`);
+            }
+          }
+        }
+      );
+
+    await expect(replay(2)).resolves.toMatchObject({
+      fixture: { failedAt: 2 }
+    });
+    await expect(replay(1)).rejects.toMatchObject({
+      name: 'ModelTestFailureError',
+      fixture: { failedAt: 1 }
+    });
+  });
+
+  it('types the result by `expect`', async () => {
+    const failure = await replayTest(counterMachine, legacyFixture, {
+      invariant: failingInvariant,
+      expect: 'failure'
+    });
+    const trace = await replayTest(counterMachine, legacyFixture, {
+      expect: 'pass'
+    });
+
+    expectTypeOf(failure.trace).toEqualTypeOf(trace);
+    expect(failure).toBeInstanceOf(ModelTestFailureError);
+    expect(trace.steps).toHaveLength(1);
   });
 });

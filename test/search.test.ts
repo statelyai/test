@@ -96,7 +96,7 @@ describe('swarm testing with fast-check', () => {
           expect((snapshot as any).context.count).toBeLessThan(3);
         }
       })
-    ).rejects.toThrow(/count/);
+    ).resolves.toMatchObject({ message: expect.stringMatching(/count/) });
   });
 });
 

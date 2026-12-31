@@ -400,7 +400,7 @@ describe('testPaths() with invoke sources', () => {
     const fixture = JSON.parse(JSON.stringify(failure.fixture)) as TestFixture;
     await expect(
       replayTest(machine, fixture, { sut: createSut() })
-    ).rejects.toBeInstanceOf(ModelTestFailureError);
+    ).resolves.toBeInstanceOf(ModelTestFailureError);
   });
 
   it('records synthesized errors as portable data', async () => {
@@ -424,17 +424,15 @@ describe('testPaths() with invoke sources', () => {
       message: 'generated failure'
     });
     const fixture = JSON.parse(JSON.stringify(failure.fixture)) as TestFixture;
-    const failureAgain = await captureFailure(() =>
-      // Pure mode never runs the service, but the machine must name one.
-      replayTest(
-        fetchMachine(createAsyncLogic({ run: async () => 1 })),
-        fixture,
-        {
-          invariant: ({ snapshot }) => {
-            expect(snapshot.value).not.toBe('failure');
-          }
+    // Pure mode never runs the service, but the machine must name one.
+    const failureAgain = await replayTest(
+      fetchMachine(createAsyncLogic({ run: async () => 1 })),
+      fixture,
+      {
+        invariant: ({ snapshot }) => {
+          expect(snapshot.value).not.toBe('failure');
         }
-      )
+      }
     );
     const replayed = failureAgain.trace.steps.at(-1)!.event as unknown as {
       error: unknown;
@@ -446,16 +444,14 @@ describe('testPaths() with invoke sources', () => {
     const legacy = JSON.parse(
       JSON.stringify(fixture).replaceAll('"@error"', '"$error"')
     ) as TestFixture;
-    const legacyFailure = await captureFailure(() =>
-      replayTest(
-        fetchMachine(createAsyncLogic({ run: async () => 1 })),
-        legacy,
-        {
-          invariant: ({ snapshot }) => {
-            expect(snapshot.value).not.toBe('failure');
-          }
+    const legacyFailure = await replayTest(
+      fetchMachine(createAsyncLogic({ run: async () => 1 })),
+      legacy,
+      {
+        invariant: ({ snapshot }) => {
+          expect(snapshot.value).not.toBe('failure');
         }
-      )
+      }
     );
     expect(
       (legacyFailure.trace.steps.at(-1)!.event as unknown as { error: unknown })
@@ -623,9 +619,9 @@ describe('failure messages', () => {
         JSON.stringify(failure.fixture)
       ) as TestFixture;
       const replayAttempts: unknown[] = [];
-      const replayed = await captureFailure(() =>
-        replayTest(lightMachine, fixture, { sut: makeSut(replayAttempts) })
-      );
+      const replayed = await replayTest(lightMachine, fixture, {
+        sut: makeSut(replayAttempts)
+      });
 
       expect(replayed.cause).toBe(cause);
       expect(replayed.trace.steps).toEqual(failure.trace.steps);

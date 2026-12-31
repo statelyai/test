@@ -823,7 +823,7 @@ describe('docs: How-to guides', () => {
 
     await expect(
       replayTest(cartMachine, fixture, { sut: createCartSut({ buggy: true }) })
-    ).rejects.toBeInstanceOf(ModelTestFailureError);
+    ).resolves.toBeInstanceOf(ModelTestFailureError);
 
     // With the bug fixed, the recorded failure no longer reproduces.
     await expect(

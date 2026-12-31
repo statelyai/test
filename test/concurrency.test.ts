@@ -121,7 +121,9 @@ describe('concurrency', () => {
     expect(failure.message).toMatch(/\[round \d+\]/);
     await expect(
       replayTest(seatMachine, failure.fixture!, { sut })
-    ).rejects.toThrow(/matches no order/);
+    ).resolves.toMatchObject({
+      message: expect.stringMatching(/matches no order/)
+    });
   });
 
   it('passes when the SUT serializes overlapping calls', async () => {
@@ -631,7 +633,9 @@ describe('roundOrder', () => {
       replayTest(registerMachine, failure.fixture!, {
         sut: registerSut({ keepsFirst: true })
       })
-    ).rejects.toThrow(/Round \[SET \| SET\] matches no order/);
+    ).resolves.toMatchObject({
+      message: expect.stringMatching(/Round \[SET \| SET\] matches no order/)
+    });
   });
 
   it("passes with 'sent' when the SUT handles calls in send order", async () => {

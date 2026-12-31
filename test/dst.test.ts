@@ -315,7 +315,7 @@ describe('deterministic simulation runtimes', () => {
         seeds.length = 0;
         await expect(
           replayTest(autosaveMachine, failure.fixture!, { sut: flakySut })
-        ).rejects.toBeInstanceOf(ModelTestFailureError);
+        ).resolves.toBeInstanceOf(ModelTestFailureError);
         expect(seeds).toEqual([failingSeed]);
       }
     });
@@ -526,7 +526,9 @@ describe('deterministic simulation runtimes', () => {
       expect(failure.fixture).toBeDefined();
       await expect(
         replayTest(autosaveMachine, failure.fixture!, { sut })
-      ).rejects.toThrow(/SUT advance failed/);
+      ).resolves.toMatchObject({
+        message: expect.stringMatching(/SUT advance failed/)
+      });
     });
 
     it('fails instead of losing clock sync when an advance needs too many segments', async () => {
