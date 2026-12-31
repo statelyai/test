@@ -247,6 +247,28 @@ describe('replayTest', () => {
     });
   });
 
+  it('reproduces an unmet temporal property after a trailing checkpoint', async () => {
+    const temporal = [
+      { type: 'eventually' as const, id: 'big', predicate: () => false }
+    ];
+    const failure: ModelTestFailureError = await propertyTest(counterMachine, {
+      adapter: randomAdapter({ seed: 1, numRuns: 20, maxCommands: 4 }),
+      events: { INC: constant({ value: 1 }) },
+      commands: { checkpoint: constant({ label: 'saved' }) },
+      temporal,
+      invariant: () => {}
+    }).then(
+      () => expect.unreachable(),
+      (error) => error
+    );
+    expect(failure.fixture!.timeline.at(-1)!.command.type).toBe('checkpoint');
+
+    const replayed = await replayTest(counterMachine, failure.fixture!, {
+      temporal
+    });
+    expect(replayed.summary).toBe(failure.summary);
+  });
+
   it('types the result by `expect`', async () => {
     const failure = await replayTest(counterMachine, legacyFixture, {
       invariant: failingInvariant,

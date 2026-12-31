@@ -6807,9 +6807,12 @@ export async function replayTest<TSource extends ActorLogic<any, any, any>>(
       } else {
         await runner.replay(command);
       }
-      if (failedAt !== undefined && runner.getStableStep() > failedAt) {
+      if (
+        fixture.formatVersion === 1 &&
+        runner.getStableStep() > fixture.failedAt
+      ) {
         // The recorded failure step has been replayed; anything after it was
-        // never reached by the original run.
+        // never reached by the original run. A version 2 timeline ends there.
         break;
       }
     }
