@@ -132,4 +132,29 @@ describe('paths that contain synthetic events', () => {
       'walletPaid'
     ]);
   });
+
+  it.each(['pure', 'executed'] as const)(
+    'ignores a late result in %s mode',
+    async (mode) => {
+      const retry = createMachine({
+        schemas: { events: { GO: types<{}>() } },
+        actors: {
+          load: createAsyncLogic({ run: async (): Promise<string> => 'real' })
+        },
+        initial: 'idle',
+        states: {
+          idle: { on: { GO: { target: 'loading' } } },
+          loading: {
+            invoke: { id: 'r', src: 'load', onDone: { target: 'idle' } }
+          }
+        }
+      });
+      const done = { type: 'xstate.done.actor', actorId: 'r' } as const;
+      const { results } = await testPaths(retry, {
+        mode,
+        fromEvents: [{ type: 'GO' }, done, done, { type: 'GO' }]
+      });
+      expect(results[0].path.state.value).toBe('loading');
+    }
+  );
 });

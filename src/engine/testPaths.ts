@@ -331,6 +331,8 @@ interface PathRunPlan<TSnapshot extends Snapshot<unknown>> {
     object,
     { readonly src: string; readonly outcome: TestActorOutcome }
   >;
+  /** Supplied invoke results that the model ignored. There is nothing to drive. */
+  readonly ignoredSteps: WeakSet<object>;
   /** Traversal state identity; a step passes when both sides serialize equal. */
   readonly serialize: (snapshot: TSnapshot) => string;
   /** Renders a snapshot in divergence messages. */
@@ -561,6 +563,10 @@ function createPathAdapter<
             const describeStatus = () =>
               `the model is ${plan.format(runner.getSnapshot())}`;
             if (plan.mode === 'executed') {
+              if (plan.ignoredSteps.has(step)) {
+                // The previous step already matched this same state.
+                continue;
+              }
               const resolved =
                 plan.outcomeByStep.get(step) ??
                 plan.outcomeByEvent.get(event as unknown as object);
@@ -1256,6 +1262,7 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
     object,
     { readonly src: string; readonly outcome: TestActorOutcome }
   >();
+  const ignoredSteps = new WeakSet<object>();
   const labelSuppliedOutcome = (
     step: StatePath<TSnapshot, TEvent>['steps'][number],
     previous: TSnapshot | undefined
@@ -1269,7 +1276,12 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
       return;
     }
     const src = getInvokeSources(previous).find(([id]) => id === actorId)?.[1];
-    if (src !== undefined) {
+    if (src === undefined) {
+      // The model ignored the result, such as one for an invoke that ended.
+      if (step.state === previous) {
+        ignoredSteps.add(step);
+      }
+    } else {
       outcomeByStep.set(step, {
         src,
         outcome:
@@ -1314,6 +1326,7 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
     mode,
     outcomeByEvent,
     outcomeByStep,
+    ignoredSteps,
     serialize: (snapshot) => identity(snapshot, undefined, undefined),
     format: (snapshot) => {
       try {
