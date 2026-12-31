@@ -80,4 +80,56 @@ describe('paths that contain synthetic events', () => {
     });
     expect(results[0].path.state.value).toBe('archived');
   });
+
+  it('stubs the right source when paths share an event object', async () => {
+    const fail = createAsyncLogic({
+      run: async (): Promise<string> => {
+        throw new Error('the real service ran');
+      }
+    });
+    const wallets = createMachine({
+      schemas: { events: { CARD: types<{}>(), WALLET: types<{}>() } },
+      actors: { chargeCard: fail, chargeWallet: fail },
+      initial: 'idle',
+      states: {
+        idle: {
+          on: { CARD: { target: 'card' }, WALLET: { target: 'wallet' } }
+        },
+        card: {
+          invoke: {
+            id: 'payment',
+            src: 'chargeCard',
+            onDone: { target: 'cardPaid' }
+          }
+        },
+        wallet: {
+          invoke: {
+            id: 'payment',
+            src: 'chargeWallet',
+            onDone: { target: 'walletPaid' }
+          }
+        },
+        cardPaid: {},
+        walletPaid: {}
+      }
+    });
+    const done = {
+      type: 'xstate.done.actor',
+      actorId: 'payment',
+      output: 'ok'
+    } as const;
+    const { results } = await testPaths(wallets, {
+      mode: 'executed',
+      paths: getShortestPaths(wallets, {
+        events: [{ type: 'CARD' }, { type: 'WALLET' }, done]
+      })
+    });
+    expect(results.map(({ path }) => path.state.value)).toEqual([
+      'idle',
+      'card',
+      'wallet',
+      'cardPaid',
+      'walletPaid'
+    ]);
+  });
 });

@@ -326,6 +326,11 @@ interface PathRunPlan<TSnapshot extends Snapshot<unknown>> {
     object,
     { readonly src: string; readonly outcome: TestActorOutcome }
   >;
+  /** Outcomes of supplied invoke results, by path step. */
+  readonly outcomeByStep: WeakMap<
+    object,
+    { readonly src: string; readonly outcome: TestActorOutcome }
+  >;
   /** Traversal state identity; a step passes when both sides serialize equal. */
   readonly serialize: (snapshot: TSnapshot) => string;
   /** Renders a snapshot in divergence messages. */
@@ -556,9 +561,9 @@ function createPathAdapter<
             const describeStatus = () =>
               `the model is ${plan.format(runner.getSnapshot())}`;
             if (plan.mode === 'executed') {
-              const resolved = plan.outcomeByEvent.get(
-                event as unknown as object
-              );
+              const resolved =
+                plan.outcomeByStep.get(step) ??
+                plan.outcomeByEvent.get(event as unknown as object);
               if (resolved) {
                 // The invoke source is stubbed, so the step resolves it with
                 // the outcome traversal took this branch for.
@@ -949,20 +954,19 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
     ...Object.keys(exactCases ?? {}),
     ...Object.keys(probes ?? {})
   ];
-  const collectInvokeSources = (snapshot: TSnapshot) => {
+  /** The active invokes of a snapshot, as `[id, src]`. */
+  const getInvokeSources = (snapshot: TSnapshot): [string, string][] => {
     const { nodes = [] } = snapshot as unknown as {
       nodes?: readonly {
         invoke?: readonly { id: string; src: string | undefined }[];
       }[];
     };
-    for (const stateNode of nodes) {
-      for (const invokeDef of stateNode.invoke ?? []) {
-        // Only registered sources have a key to declare outcomes under.
-        if (invokeDef.src !== undefined) {
-          invokeSrcById.set(invokeDef.id, invokeDef.src);
-        }
-      }
-    }
+    // Only registered sources have a key to declare outcomes under.
+    return nodes.flatMap((stateNode) =>
+      (stateNode.invoke ?? []).flatMap(({ id, src }): [string, string][] =>
+        src === undefined ? [] : [[id, src]]
+      )
+    );
   };
   const traversalEvents = (snapshot: TSnapshot): readonly TEvent[] => {
     // A machine's own events exclude anything only a wildcard (`'*'`) handler
@@ -971,7 +975,9 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
     const internal: TEvent[] = [];
     const afterEvents: TEvent[] = [];
     if (typeof (snapshot as { nodes?: unknown }).nodes === 'object') {
-      collectInvokeSources(snapshot);
+      for (const [id, src] of getInvokeSources(snapshot)) {
+        invokeSrcById.set(id, src);
+      }
       for (const event of getAllOwnEvents(snapshot as never)) {
         const { type } = event as AnyEventObject;
         if (!isInternalEventType(type)) {
@@ -1243,18 +1249,28 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
   /**
    * Generated invoke results already carry their outcome. One from `paths` or
    * `fromEvents` gets it here, so executed mode can stub the invoked source.
+   * It is stored per step: paths can share an event object, and its `actorId`
+   * can name a different source in each state.
    */
-  const labelSuppliedOutcome = (event: TEvent) => {
-    const { type, actorId, output, error } = event as AnyEventObject;
+  const outcomeByStep = new WeakMap<
+    object,
+    { readonly src: string; readonly outcome: TestActorOutcome }
+  >();
+  const labelSuppliedOutcome = (
+    step: StatePath<TSnapshot, TEvent>['steps'][number],
+    previous: TSnapshot | undefined
+  ) => {
+    const { type, actorId, output, error } = step.event as AnyEventObject;
     if (
-      outcomeByEvent.has(event) ||
+      !previous ||
+      outcomeByEvent.has(step.event) ||
       (type !== DONE_ACTOR_EVENT && type !== ERROR_ACTOR_EVENT)
     ) {
       return;
     }
-    const src = invokeSrcById.get(actorId);
+    const src = getInvokeSources(previous).find(([id]) => id === actorId)?.[1];
     if (src !== undefined) {
-      outcomeByEvent.set(event, {
+      outcomeByStep.set(step, {
         src,
         outcome:
           type === DONE_ACTOR_EVENT ? { ok: true, output } : { ok: false, error }
@@ -1263,10 +1279,6 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
   };
   for (const path of paths) {
     for (const [index, step] of path.steps.entries()) {
-      if (index > 0) {
-        // The state the event was taken from, which has the invoke.
-        collectInvokeSources(path.steps[index - 1].state);
-      }
       const { type } = step.event;
       if (
         type === XSTATE_INIT ||
@@ -1277,9 +1289,11 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
       }
       if (isInternalEventType(type)) {
         if (mode === 'executed') {
-          labelSuppliedOutcome(step.event);
+          labelSuppliedOutcome(step, path.steps[index - 1]?.state);
         }
-        const resolved = outcomeByEvent.get(step.event as unknown as object);
+        const resolved =
+          outcomeByStep.get(step) ??
+          outcomeByEvent.get(step.event as unknown as object);
         if (resolved) {
           stubbedSources.add(resolved.src);
         }
@@ -1299,6 +1313,7 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
   const adapter = createPathAdapter(paths, caseIds, results, {
     mode,
     outcomeByEvent,
+    outcomeByStep,
     serialize: (snapshot) => identity(snapshot, undefined, undefined),
     format: (snapshot) => {
       try {
