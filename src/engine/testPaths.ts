@@ -564,7 +564,18 @@ function createPathAdapter<
               `the model is ${plan.format(runner.getSnapshot())}`;
             if (plan.mode === 'executed') {
               if (plan.ignoredSteps.has(step)) {
-                // The previous step already matched this same state.
+                // Nothing to drive, but an actor may have moved the model on
+                // its own while the run started.
+                if (
+                  plan.serialize(runner.getSnapshot()) !==
+                  plan.serialize(step.state)
+                ) {
+                  diverge(
+                    `expected ${plan.format(step.state)}, got ${plan.format(
+                      runner.getSnapshot()
+                    )}`
+                  );
+                }
                 continue;
               }
               const resolved =
@@ -1272,7 +1283,8 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
     step: StatePath<TSnapshot, TEvent>['steps'][number],
     previous: TSnapshot | undefined
   ) => {
-    const { type, actorId, output, error } = step.event as AnyEventObject;
+    const { type, actorId, sessionId, output, error } =
+      step.event as AnyEventObject;
     if (
       !previous ||
       outcomeByEvent.has(step.event) ||
@@ -1281,9 +1293,19 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
       return;
     }
     const src = getInvokeSources(previous).find(([id]) => id === actorId)?.[1];
-    if (src === undefined) {
+    const ignored = step.state === previous;
+    const { children } = previous as unknown as {
+      children?: Record<string, { sessionId?: string } | undefined>;
+    };
+    if (
+      src === undefined ||
+      // The result belongs to an earlier incarnation of the actor.
+      (ignored &&
+        sessionId !== undefined &&
+        sessionId !== children?.[actorId]?.sessionId)
+    ) {
       // The model ignored the result, such as one for an invoke that ended.
-      if (step.state === previous) {
+      if (ignored) {
         ignoredSteps.add(step);
       }
     } else {

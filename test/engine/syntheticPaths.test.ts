@@ -157,4 +157,38 @@ describe('paths that contain synthetic events', () => {
       expect(results[0].path.state.value).toBe('loading');
     }
   );
+
+  const loader = createMachine({
+    actors: {
+      load: createAsyncLogic({ run: async (): Promise<string> => 'real' })
+    },
+    initial: 'loading',
+    states: {
+      loading: { invoke: { id: 'r', src: 'load', onDone: { target: 'done' } } },
+      done: {}
+    }
+  });
+
+  it('ignores a result from an earlier session of the actor', async () => {
+    const run = (mode: 'pure' | 'executed') =>
+      testPaths(loader, {
+        mode,
+        outcomes: { load: { generate: undefined } as never },
+        fromEvents: [
+          { type: 'xstate.done.actor', actorId: 'r', sessionId: 'old' },
+          { type: 'xstate.done.actor', actorId: 'r' }
+        ]
+      });
+    expect((await run('pure')).results[0].path.state.value).toBe('done');
+    expect((await run('executed')).results[0].path.state.value).toBe('done');
+  });
+
+  it('fails when a real actor moved the model before an ignored result', async () => {
+    await expect(
+      testPaths(loader, {
+        mode: 'executed',
+        fromEvents: [{ type: 'xstate.done.actor', actorId: 'other' }]
+      })
+    ).rejects.toThrow('path diverged at step 1');
+  });
 });
