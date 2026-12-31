@@ -1,6 +1,6 @@
 import { createAsyncLogic, createMachine, types } from 'xstate';
 import type { EventFromLogic, SnapshotFrom } from 'xstate';
-import { getShortestPaths } from 'xstate/graph';
+import { getPathsFromEvents, getShortestPaths } from 'xstate/graph';
 import type { StatePath, TraversalEvent } from 'xstate/graph';
 import { testPaths as publicTestPaths } from '@statelyai/test/paths';
 import { testPaths } from '../../src/engine/index.ts';
@@ -61,7 +61,12 @@ void async function publicTypes() {
     // @ts-expect-error The event can be an invoke result or a delay.
     void event.total;
   }
-  void publicTestPaths(machine, { fromEvents: events });
+  void publicTestPaths(machine, {
+    fromEvents: events,
+    strictReplay: {
+      allowUnhandled: ({ event }) => event.type === 'xstate.done.actor'
+    }
+  });
   void publicTestPaths(machine, {
     // @ts-expect-error An unknown event is still rejected.
     fromEvents: [{ type: 'UNKNOWN' }]
@@ -287,4 +292,68 @@ describe('paths that contain synthetic events', () => {
       await testPaths(inline, { mode: 'pure', fromEvents });
     }
   );
+
+  it('stubs the source of the session that a late result names', async () => {
+    let calls = 0;
+    const stay = createAsyncLogic({ run: async (): Promise<string> => 'real' });
+    const switching = createMachine({
+      schemas: { events: { SWITCH: types<{}>() } },
+      actors: {
+        first: createAsyncLogic({
+          run: async (): Promise<number> => ++calls
+        }),
+        second: stay
+      },
+      initial: 'a',
+      states: {
+        a: {
+          on: { SWITCH: { target: 'b' } },
+          invoke: { id: 'r', src: 'first' }
+        },
+        b: { invoke: { id: 'r', src: 'second' } }
+      }
+    });
+    const [path] = getPathsFromEvents(switching, [{ type: 'SWITCH' }]);
+    const last = path.steps.at(-1)!;
+    const { sessionId } = path.steps[0].state.children.r!;
+    await testPaths(switching, {
+      mode: 'executed',
+      paths: [
+        {
+          ...path,
+          steps: [
+            ...path.steps,
+            {
+              state: last.state,
+              event: { type: 'xstate.done.actor', actorId: 'r', sessionId }
+            }
+          ]
+        }
+      ]
+    });
+    expect(calls).toBe(0);
+  });
+
+  it('stubs an actor whose result type has declared payloads', async () => {
+    let calls = 0;
+    const undeclared = createMachine({
+      actors: {
+        load: createAsyncLogic({ run: async (): Promise<number> => ++calls })
+      },
+      initial: 'loading',
+      states: {
+        loading: {
+          invoke: { id: 'r', src: 'load', onDone: { target: 'done' } }
+        },
+        done: {}
+      }
+    });
+    const { results } = await testPaths(undeclared, {
+      mode: 'executed',
+      events: { 'xstate.done.actor': () => ({ actorId: 'r', output: 1 }) },
+      fromEvents: [{ type: 'xstate.done.actor', actorId: 'r', output: 1 }]
+    });
+    expect(results[0].path.state.value).toBe('done');
+    expect(calls).toBe(0);
+  });
 });
