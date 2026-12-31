@@ -1374,13 +1374,17 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
       // of an invoke in this path. The path controls that actor.
       if (
         declaredTypes.has(type) &&
-        !path.steps
-          .slice(0, index)
-          .some(({ state }) =>
-            getInvokes(state).some(
-              ({ id }) => id === (step.event as AnyEventObject).actorId
+        !(
+          mode === 'executed' &&
+          (type === DONE_ACTOR_EVENT || type === ERROR_ACTOR_EVENT) &&
+          path.steps
+            .slice(0, index)
+            .some(({ state }) =>
+              getInvokes(state).some(
+                ({ id }) => id === (step.event as AnyEventObject).actorId
+              )
             )
-          )
+        )
       ) {
         continue;
       }
@@ -1393,9 +1397,6 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
           stubbedSources.add(resolved.src);
         }
         // Driven as an `outcome` or `advance` command, not sent as an event.
-        continue;
-      }
-      if (declaredTypes.has(type)) {
         continue;
       }
       extraEvents[type] = { generate: undefined };
