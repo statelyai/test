@@ -356,4 +356,21 @@ describe('paths that contain synthetic events', () => {
     expect(results[0].path.state.value).toBe('done');
     expect(calls).toBe(0);
   });
+
+  it('sends a declared result to the SUT when no invoke has its id', async () => {
+    const idle = createMachine({ initial: 'idle', states: { idle: {} } });
+    const event = {
+      type: 'xstate.done.actor',
+      actorId: 'unknown',
+      output: 1
+    } as const;
+    const send = vi.fn();
+    await testPaths(idle, {
+      mode: 'executed',
+      events: { 'xstate.done.actor': () => ({ actorId: 'unknown', output: 1 }) },
+      fromEvents: [event],
+      sut: { create: () => ({ send }) }
+    });
+    expect(send).toHaveBeenCalledWith(event, expect.anything());
+  });
 });

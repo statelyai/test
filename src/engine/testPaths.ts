@@ -1364,9 +1364,21 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
       ) {
         continue;
       }
+      // A declared event is ordinary input for the SUT, unless it is the result
+      // of an invoke in this path. The path controls that actor.
+      if (
+        declaredTypes.has(type) &&
+        !path.steps
+          .slice(0, index)
+          .some(({ state }) =>
+            getInvokes(state).some(
+              ({ id }) => id === (step.event as AnyEventObject).actorId
+            )
+          )
+      ) {
+        continue;
+      }
       if (mode === 'executed' && isInternalEventType(type)) {
-        // Before the declared-type check: declaring payloads for an invoke
-        // result does not stop the path from controlling it.
         labelSuppliedOutcome(path.steps, index);
         const resolved =
           outcomeByStep.get(step) ??
