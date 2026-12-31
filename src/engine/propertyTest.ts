@@ -2239,6 +2239,9 @@ export class PropertyScenarioRunner<
     );
     for (const [index, event] of this.prefixEvents.entries()) {
       if (this.frontierState && this.execution && isActorSystemEvent(event)) {
+        // These events skip `executeEvent()`, which counts the other steps.
+        this.coverage.steps++;
+        this.coverage.prefixSteps++;
         if (!this.staleResults.has(index)) {
           await this.deliverPrefixEvent(event);
         }

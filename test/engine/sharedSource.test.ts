@@ -252,6 +252,19 @@ describe('frontiers with invoke results and delays', () => {
     }
   );
 
+  it('counts each listed step in both modes', async () => {
+    for (const mode of ['pure', 'executed'] as const) {
+      const { coverage } = await propertyTest(order, {
+        adapter: randomAdapter({ seed: 1, numRuns: 1, maxCommands: 1 }),
+        mode,
+        events,
+        ...(mode === 'executed' ? { outcomes } : {}),
+        frontiers: pathsFrom([pay, done, after])
+      });
+      expect(coverage.prefixSteps).toBe(3);
+    }
+  });
+
   it('replays a failure found after such a frontier', async () => {
     const invariant = ({ snapshot }: { snapshot: { value: unknown } }) => {
       if (snapshot.value === 'archived') throw new Error('archived');

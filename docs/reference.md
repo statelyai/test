@@ -289,7 +289,9 @@ runner sends that event. Configure payload generation in the runner's
 `reference` has the same structure: `create()` returns
 `{ transition(event), read(), stop?, dispose? }`, and `projectModel` is
 required. `projectReference(observed)` optionally normalizes what the
-reference's `read()` returns before the comparison.
+reference's `read()` returns before the comparison. `transition()` receives only the
+events a run sends. In executed mode it does not receive invoke results or
+delays, including those in `frontiers`.
 
 ## Temporal properties
 
