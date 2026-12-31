@@ -13,41 +13,67 @@ import type { TestActorOutcome, TestOutcomeRecord } from './propertyTest.ts';
  * outcome is already queued for its source it resolves immediately; otherwise
  * the stub stays pending until an `outcome` command (or a seeded replay
  * record) supplies one, which is what lets fast-check shrink service results.
+ *
+ * Actors can share a source. An outcome that names an `actorId` only resolves
+ * that actor; one without it goes to the oldest pending stub of the source.
  */
 export class PropertyOutcomeRegistry {
-  private queued = new Map<string, TestActorOutcome[]>();
-  private waiting = new Map<string, ((outcome: TestActorOutcome) => void)[]>();
+  private queued = new Map<
+    string,
+    { readonly actorId?: string; readonly outcome: TestActorOutcome }[]
+  >();
+  private waiting = new Map<
+    string,
+    {
+      readonly actorId?: string;
+      readonly resolve: (outcome: TestActorOutcome) => void;
+    }[]
+  >();
 
   /** Called by a stub actor when it starts. */
-  public request(src: string): Promise<TestActorOutcome> {
-    const queue = this.queued.get(src);
-    const next = queue?.shift();
-    if (next) {
-      return Promise.resolve(next);
+  public request(src: string, actorId?: string): Promise<TestActorOutcome> {
+    const queue = this.queued.get(src) ?? [];
+    const index = queue.findIndex(
+      (entry) => entry.actorId === undefined || entry.actorId === actorId
+    );
+    if (index >= 0) {
+      return Promise.resolve(queue.splice(index, 1)[0].outcome);
     }
     return new Promise<TestActorOutcome>((resolve) => {
       const waiters = this.waiting.get(src);
       if (waiters) {
-        waiters.push(resolve);
+        waiters.push({ actorId, resolve });
       } else {
-        this.waiting.set(src, [resolve]);
+        this.waiting.set(src, [{ actorId, resolve }]);
       }
     });
   }
 
-  /** Resolves the oldest pending stub for `src`, or queues for the next one. */
-  public provide(src: string, outcome: TestActorOutcome): void {
-    const waiters = this.waiting.get(src);
-    const waiter = waiters?.shift();
+  /**
+   * Resolves the pending stub `actorId` of `src`, or its oldest pending stub
+   * without an `actorId`. Queues the outcome if no such stub is pending.
+   */
+  public provide(
+    src: string,
+    outcome: TestActorOutcome,
+    actorId?: string
+  ): void {
+    const waiters = this.waiting.get(src) ?? [];
+    // A stopped stub keeps waiting, so the live actor is the newest one.
+    const index =
+      actorId === undefined
+        ? 0
+        : waiters.map((waiter) => waiter.actorId).lastIndexOf(actorId);
+    const [waiter] = index < 0 ? [] : waiters.splice(index, 1);
     if (waiter) {
-      waiter(outcome);
+      waiter.resolve(outcome);
       return;
     }
     const queue = this.queued.get(src);
     if (queue) {
-      queue.push(outcome);
+      queue.push({ actorId, outcome });
     } else {
-      this.queued.set(src, [outcome]);
+      this.queued.set(src, [{ actorId, outcome }]);
     }
   }
 
@@ -62,7 +88,7 @@ export class PropertyOutcomeRegistry {
   /** Pre-loads recorded outcomes so a replay never calls a real service. */
   public seed(records: readonly TestOutcomeRecord[]): void {
     for (const record of records) {
-      this.provide(record.src, record.outcome);
+      this.provide(record.src, record.outcome, record.actorId);
     }
   }
 
@@ -97,14 +123,14 @@ export function releaseActiveOutcomeRegistry(
  */
 export function createOutcomeStub(src: string): ActorLogic<any, any, any> {
   return createAsyncLogic({
-    run: async () => {
+    run: async ({ self }) => {
       const registry = activeOutcomeRegistry;
       if (!registry) {
         throw new Error(
           `Property outcome stub for "${src}" ran outside an executed-mode property run`
         );
       }
-      const outcome = await registry.request(src);
+      const outcome = await registry.request(src, self.id);
       if (outcome.ok) {
         return outcome.output;
       }

@@ -628,6 +628,16 @@ describe('docs: How-to guides', () => {
       paths
     });
     expect(coverage.stateNodes.covered).toContain('order.confirmed');
+
+    const property = await propertyTest(orderMachine, {
+      mode: 'executed',
+      outcomes: {
+        chargeCard: fc.constant({ ok: true as const, output: { id: 'ch_2' } })
+      },
+      events: { SUBMIT: fc.constant({}) },
+      frontiers: paths
+    });
+    expect(property.coverage.frontiers.uncovered).toEqual([]);
   });
 
   it('Test delayed transitions', async () => {

@@ -58,3 +58,22 @@ export function getAllOwnEvents(snapshot: AnyMachineSnapshot) {
       }) === index
   );
 }
+
+/**
+ * Whether `event` is a result of an earlier incarnation of an actor, which the
+ * model ignored: `state` is the planned state after it, `previous` before it.
+ */
+export function isStaleActorResult(
+  event: AnyEventObject,
+  state: unknown,
+  previous: unknown
+): boolean {
+  const { children } = (previous ?? {}) as {
+    children?: Record<string, { sessionId?: string } | undefined>;
+  };
+  return (
+    state === previous &&
+    event.sessionId !== undefined &&
+    event.sessionId !== children?.[event.actorId]?.sessionId
+  );
+}

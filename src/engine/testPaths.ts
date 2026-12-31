@@ -39,7 +39,12 @@ import {
   defaultFormatSnapshot
 } from './propertyTest.ts';
 import { createOutcomeStub, provideActors } from './outcomes.ts';
-import { createSeededRng, getAllOwnEvents, simpleStringify } from './utils.ts';
+import {
+  createSeededRng,
+  getAllOwnEvents,
+  isStaleActorResult,
+  simpleStringify
+} from './utils.ts';
 import {
   getPathsFromEvents,
   getShortestPaths,
@@ -590,7 +595,12 @@ function createPathAdapter<
                     `${formatEventForPath(event)} could not be resolved: ${describeStatus()}`
                   );
                 }
-                await runner.outcome(resolved.src, resolved.outcome);
+                await runner.outcome(
+                  resolved.src,
+                  resolved.outcome,
+                  false,
+                  (event as AnyEventObject).actorId
+                );
               } else if (event.type === AFTER_EVENT) {
                 // Advance exactly to the timer's due time: earlier timers
                 // already fired on earlier steps, and time spent in enclosing
@@ -1306,7 +1316,6 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
       }
     };
     const src = findInvoke(previous)?.src;
-    const ignored = step.state === previous;
     const getSession = (snapshot: TSnapshot) =>
       (
         snapshot as unknown as {
@@ -1315,13 +1324,10 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
       ).children?.[actorId]?.sessionId;
     if (
       src === undefined ||
-      // The result belongs to an earlier incarnation of the actor.
-      (ignored &&
-        sessionId !== undefined &&
-        sessionId !== getSession(previous))
+      isStaleActorResult(step.event, step.state, previous)
     ) {
       // The model ignored the result, such as one for an invoke that ended.
-      if (ignored) {
+      if (step.state === previous) {
         ignoredSteps.add(step);
         // The path still controls this actor, so its service must not run, even
         // if the actor was stopped before the result.
