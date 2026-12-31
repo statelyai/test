@@ -177,7 +177,7 @@ interface PathOptions<
     | {
         readonly allowUnhandled: (context: {
           snapshot: TSnapshot;
-          event: TEvent;
+          event: TraversalEvent<TSnapshot, TEvent>;
         }) => boolean;
       };
   /** Plans walks that cover every named step pattern before executing them. */
@@ -1307,30 +1307,41 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
     };
     const src = findInvoke(previous)?.src;
     const ignored = step.state === previous;
-    const { children } = previous as unknown as {
-      children?: Record<string, { sessionId?: string } | undefined>;
-    };
+    const getSession = (snapshot: TSnapshot) =>
+      (
+        snapshot as unknown as {
+          children?: Record<string, { sessionId?: string } | undefined>;
+        }
+      ).children?.[actorId]?.sessionId;
     if (
       src === undefined ||
       // The result belongs to an earlier incarnation of the actor.
       (ignored &&
         sessionId !== undefined &&
-        sessionId !== children?.[actorId]?.sessionId)
+        sessionId !== getSession(previous))
     ) {
       // The model ignored the result, such as one for an invoke that ended.
       if (ignored) {
         ignoredSteps.add(step);
         // The path still controls this actor, so its service must not run, even
         // if the actor was stopped before the result.
-        for (let earlier = index - 1; earlier >= 0; earlier--) {
-          const controlled = findInvoke(steps[earlier].state);
-          if (controlled) {
-            if (controlled.src === undefined) {
-              rejectUnregistered();
-            } else {
-              stubbedSources.add(controlled.src);
-            }
-            break;
+        const earlier = steps
+          .slice(0, index)
+          .reverse()
+          .filter(({ state }) => findInvoke(state));
+        // Another invoke can have reused the id, so prefer the result's own
+        // session.
+        const controlled =
+          earlier.find(
+            ({ state }) =>
+              sessionId !== undefined && sessionId === getSession(state)
+          ) ?? earlier[0];
+        if (controlled) {
+          const controlledSrc = findInvoke(controlled.state)!.src;
+          if (controlledSrc === undefined) {
+            rejectUnregistered();
+          } else {
+            stubbedSources.add(controlledSrc);
           }
         }
       } else {
@@ -1349,25 +1360,25 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
       const { type } = step.event;
       if (
         type === XSTATE_INIT ||
-        declaredTypes.has(type) ||
         caseIds.has(step.event as unknown as object)
       ) {
         continue;
       }
-      if (isInternalEventType(type)) {
-        if (mode === 'executed') {
-          labelSuppliedOutcome(path.steps, index);
-        }
+      if (mode === 'executed' && isInternalEventType(type)) {
+        // Before the declared-type check: declaring payloads for an invoke
+        // result does not stop the path from controlling it.
+        labelSuppliedOutcome(path.steps, index);
         const resolved =
           outcomeByStep.get(step) ??
           outcomeByEvent.get(step.event as unknown as object);
         if (resolved) {
           stubbedSources.add(resolved.src);
         }
-        if (mode === 'executed') {
-          // Driven as an `outcome` or `advance` command, not sent as an event.
-          continue;
-        }
+        // Driven as an `outcome` or `advance` command, not sent as an event.
+        continue;
+      }
+      if (declaredTypes.has(type)) {
+        continue;
       }
       extraEvents[type] = { generate: undefined };
     }
