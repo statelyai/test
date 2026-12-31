@@ -274,6 +274,14 @@ describe('paths that contain synthetic events', () => {
       await expect(
         testPaths(inline, { mode: 'executed', fromEvents })
       ).rejects.toThrow('Cannot stub actor "r"');
+      // `replay: 'only'` runs no planned path, so it still loads the failures.
+      const load = vi.fn(() => []);
+      await testPaths(inline, {
+        mode: 'executed',
+        fromEvents,
+        failures: { key: 'k', replay: 'only', load }
+      });
+      expect(load).toHaveBeenCalledWith('k');
       expect(calls).toBe(0);
       // Pure mode runs no services, so it needs no name.
       await testPaths(inline, { mode: 'pure', fromEvents });
