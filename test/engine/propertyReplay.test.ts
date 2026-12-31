@@ -205,6 +205,48 @@ describe('replayTest', () => {
     expect(replayed.trace.events).toEqual(failure.trace.events);
   });
 
+  it('throws an observation divergence one step before a recorded invariant failure', async () => {
+    const INC = {
+      kind: 'event' as const,
+      command: {
+        type: 'event' as const,
+        event: { type: 'INC', value: 3 } as { type: string },
+        phase: 'generated' as const,
+        origin: 'generator' as const
+      }
+    };
+    const fixture: TestFixture = {
+      formatVersion: 2,
+      start: { type: 'input', input: undefined },
+      timeline: [INC, INC],
+      failedAt: 2
+    };
+    const replay = (drift: number) => {
+      let count = 0;
+      return replayTest(counterMachine, fixture, {
+        invariant: failingInvariant,
+        sut: {
+          create: () => ({
+            send: (event) => {
+              count += event.value + drift;
+            },
+            read: () => count
+          }),
+          projectModel: (snapshot) => snapshot.context.count
+        }
+      });
+    };
+
+    await expect(replay(0)).resolves.toMatchObject({
+      summary: expect.stringContaining('invariant failed')
+    });
+    // Both kinds of failure are recorded with `failedAt: 2`.
+    await expect(replay(1)).rejects.toMatchObject({
+      summary: 'Property observation diverged',
+      fixture: { failedAt: 2 }
+    });
+  });
+
   it('types the result by `expect`', async () => {
     const failure = await replayTest(counterMachine, legacyFixture, {
       invariant: failingInvariant,

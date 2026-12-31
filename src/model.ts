@@ -1,10 +1,12 @@
 import type { ActorLogic, EventObject } from 'xstate';
 import {
   replayTest,
+  type ModelTestFailureError,
   type TestFixture,
   type TestInvariant,
   type TestSut,
-  type TestSutSession
+  type TestSutSession,
+  type TestTrace
 } from './engine/propertyTest.ts';
 import { planEdgePaths } from './engine/edgePaths.ts';
 import { simpleStringify } from './engine/utils.ts';
@@ -83,6 +85,38 @@ export function createTestModel<
     };
   }
 
+  type ReplayOptions = {
+    readonly sut?: SutFactory;
+    readonly expect?: 'failure' | 'pass';
+  };
+  /** Replays the fixture's exact events against a fresh driver. */
+  function replay(
+    fixture: TestFixture,
+    options: ReplayOptions & { readonly expect: 'pass' }
+  ): Promise<TestTrace<Snapshot, TEvent>>;
+  function replay(
+    fixture: TestFixture,
+    options?: ReplayOptions & { readonly expect?: 'failure' }
+  ): Promise<ModelTestFailureError<Snapshot, TEvent>>;
+  function replay(
+    fixture: TestFixture,
+    options?: ReplayOptions
+  ): Promise<
+    TestTrace<Snapshot, TEvent> | ModelTestFailureError<Snapshot, TEvent>
+  >;
+  function replay(
+    fixture: TestFixture,
+    { sut, expect }: ReplayOptions = {}
+  ): Promise<
+    TestTrace<Snapshot, TEvent> | ModelTestFailureError<Snapshot, TEvent>
+  > {
+    return replayTest(logic, fixture, {
+      invariant,
+      ...(expect ? { expect } : {}),
+      ...(sut ? { sut: adaptSut(sut) } : {})
+    });
+  }
+
   return {
     /** Exercises each exact choice from one shortest prefix to its source state. */
     async test({
@@ -103,16 +137,6 @@ export function createTestModel<
         ...(sut ? { sut: adaptSut(sut) } : {})
       });
     },
-    /** Replays the fixture's exact events against a fresh driver. */
-    replay(
-      fixture: TestFixture,
-      { sut, expect }: { sut?: SutFactory; expect?: 'failure' | 'pass' } = {}
-    ) {
-      return replayTest(logic, fixture, {
-        invariant,
-        ...(expect ? { expect } : {}),
-        ...(sut ? { sut: adaptSut(sut) } : {})
-      });
-    }
+    replay
   };
 }

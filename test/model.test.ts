@@ -136,12 +136,15 @@ describe('standalone test models', () => {
     expect(failure).toMatchObject(disagreement);
 
     const fixture: TestFixture = JSON.parse(JSON.stringify(failure.fixture));
-    await expect(model.replay(fixture, { sut })).resolves.toMatchObject(
-      disagreement
-    );
-    await expect(
-      model.replay(fixture, { sut: createCodeModeDriver, expect: 'pass' })
-    ).resolves.toMatchObject({
+    const replayed = await model.replay(fixture, { sut });
+    expect(replayed).toMatchObject(disagreement);
+    expect(replayed.message).toContain('observation diverged');
+    const trace = await model.replay(fixture, {
+      sut: createCodeModeDriver,
+      expect: 'pass'
+    });
+    expect(trace.steps).toHaveLength(fixture.timeline.length);
+    expect(trace).toMatchObject({
       finalObservation: {
         sut: {
           observed: expect.objectContaining({ deliveredNotices: [notice] })

@@ -6827,12 +6827,14 @@ export async function replayTest<TSource extends ActorLogic<any, any, any>>(
       options.expect !== 'pass' &&
       error instanceof ModelTestFailureError &&
       // A fixture from a passing run has no recorded failure to reproduce, and
-      // a failure at another step is not the recorded one. Replaying an
-      // `advance` can count fewer steps than the recorded run did, so a failure
-      // after the same number of timeline entries matches too.
+      // a failure at another step is not the recorded one. `failedAt` counts
+      // differ between kinds of failures and after an `advance`, so compare
+      // the timeline, which ends at the recorded failure. The events of a
+      // version 1 fixture can go on past it.
       failedAt !== undefined &&
-      (error.fixture?.failedAt === failedAt ||
-        error.fixture?.timeline.length === timeline.length)
+      (fixture.formatVersion === 2
+        ? error.fixture?.timeline.length === timeline.length
+        : error.fixture?.failedAt === failedAt)
     ) {
       return error as unknown as ModelTestFailureError<
         SnapshotFromSource<TSource>,
