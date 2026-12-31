@@ -1307,6 +1307,10 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
       // The model ignored the result, such as one for an invoke that ended.
       if (ignored) {
         ignoredSteps.add(step);
+        if (src !== undefined) {
+          // The path still controls this actor, so its service must not run.
+          stubbedSources.add(src);
+        }
       }
     } else {
       outcomeByStep.set(step, {
