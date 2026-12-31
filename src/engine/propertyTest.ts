@@ -2281,18 +2281,37 @@ export class PropertyScenarioRunner<
     this.inPrefix = true;
     try {
       if (event.type === 'xstate.after') {
-        const remaining = this.getAfterTimerRemaining(event);
-        if (remaining === undefined) {
-          return;
+        let remaining = this.getAfterTimerRemaining(event);
+        while (remaining !== undefined) {
+          const next = this.execution!.getNextAfterTimerRemaining()!;
+          const timelineStart = this.timeline.length;
+          await this.advance(next);
+          if (next === remaining) {
+            return;
+          }
+          // An earlier timer can fire without a transition, such as when its
+          // guard is false. If it did take one, the frontier's order is wrong.
+          const earlier = this.timeline
+            .slice(timelineStart)
+            .find(
+              (entry) =>
+                entry.kind === 'actorEvent' &&
+                entry.source === 'root' &&
+                // The scheduler wraps the event that a timer delivers.
+                (entry.event.type === 'xstate.timer'
+                  ? (entry.event as AnyEventObject).event
+                  : entry.event
+                ).type === 'xstate.after' &&
+                entry.transitionIds.length > 0
+            );
+          if (earlier) {
+            this.diverge(
+              `Frontier not reached: it takes the ${String(event.delay)} delay of ${event.stateId}, but another delay is due ${remaining - next}ms earlier`,
+              { snapshot: this.snapshot }
+            );
+          }
+          remaining = this.getAfterTimerRemaining(event);
         }
-        const next = this.execution!.getNextAfterTimerRemaining()!;
-        if (next < remaining) {
-          this.diverge(
-            `Frontier not reached: it takes the ${String(event.delay)} delay of ${event.stateId}, but another delay is due ${remaining - next}ms earlier`,
-            { snapshot: this.snapshot }
-          );
-        }
-        await this.advance(remaining);
         return;
       }
       // A source without a stub delivers its own result, so it is not driven.

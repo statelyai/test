@@ -313,6 +313,26 @@ describe('frontiers with invoke results and delays', () => {
     await expect(run([b, a])).rejects.toThrow('due 100ms earlier');
   });
 
+  it('passes an earlier delay that takes no transition', async () => {
+    const wait = createMachine({
+      id: 'wait',
+      initial: 'on',
+      states: {
+        on: { after: { 100: () => undefined, 200: { target: 'done' } } },
+        other: {},
+        done: {}
+      }
+    } as never);
+    await propertyTest(wait, {
+      ...campaign,
+      events: {},
+      commands: { checkpoint: constant({}) },
+      frontiers: getPathsFromEvents(wait, [
+        { type: 'xstate.after', delay: 200, stateId: 'wait.on' }
+      ] as never)
+    } as never);
+  });
+
   it('delivers a result when a nested actor has the same id', async () => {
     const nested = createMachine({
       actors: { monitor: load },
