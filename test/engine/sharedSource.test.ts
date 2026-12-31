@@ -282,4 +282,87 @@ describe('frontiers with invoke results and delays', () => {
       'Frontier not reached: expected "failed", got "paid"'
     );
   });
+
+  const campaign = {
+    adapter: randomAdapter({ seed: 1, numRuns: 1, maxCommands: 1 }),
+    mode: 'executed' as const
+  };
+  const load = createAsyncLogic({ run: async (): Promise<string> => 'real' });
+  const ok = { load: constant({ ok: true as const, output: 'x' }) };
+
+  it('rejects delays listed in an order the clock cannot follow', async () => {
+    const region = (delay: number) => ({
+      initial: 'wait',
+      states: { wait: { after: { [delay]: { target: 'done' } } }, done: {} }
+    });
+    const timers = createMachine({
+      id: 'timers',
+      type: 'parallel',
+      states: { a: region(100), b: region(200) }
+    } as never);
+    const a = { type: 'xstate.after', delay: 100, stateId: 'timers.a.wait' };
+    const b = { type: 'xstate.after', delay: 200, stateId: 'timers.b.wait' };
+    const run = (events: object[]) =>
+      propertyTest(timers, {
+        ...campaign,
+        events: {},
+        commands: { checkpoint: constant({}) },
+        frontiers: getPathsFromEvents(timers, events as never)
+      } as never);
+    await run([a, b]);
+    await expect(run([b, a])).rejects.toThrow('due 100ms earlier');
+  });
+
+  it('delivers a result when a nested actor has the same id', async () => {
+    const nested = createMachine({
+      actors: { monitor: load },
+      invoke: { id: 'worker', src: 'monitor' }
+    } as never);
+    const parent = createMachine({
+      schemas: { events: { PING: types<{}>() } },
+      actors: { load, nested },
+      initial: 'busy',
+      states: {
+        busy: {
+          invoke: [
+            { id: 'worker', src: 'load', onDone: { target: 'done' } },
+            { id: 'child', src: 'nested' }
+          ]
+        },
+        done: {}
+      }
+    } as never);
+    await propertyTest(parent, {
+      ...campaign,
+      events,
+      outcomes: ok,
+      frontiers: getPathsFromEvents(parent, [
+        { type: 'xstate.done.actor', actorId: 'worker' }
+      ] as never)
+    } as never);
+  });
+
+  it('ignores a result from an earlier session', async () => {
+    const loader = createMachine({
+      schemas: { events: { PING: types<{}>() } },
+      actors: { load },
+      initial: 'loading',
+      states: {
+        loading: {
+          invoke: { id: 'r', src: 'load', onDone: { target: 'done' } }
+        },
+        done: {}
+      }
+    });
+    const stale = { type: 'xstate.done.actor', actorId: 'r', sessionId: 'old' };
+    const current = { type: 'xstate.done.actor', actorId: 'r' };
+    await propertyTest(loader, {
+      ...campaign,
+      events,
+      outcomes: ok,
+      frontiers: [[stale], [stale, current]].flatMap((sequence) =>
+        getPathsFromEvents(loader, sequence as never)
+      )
+    });
+  });
 });

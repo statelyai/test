@@ -70,7 +70,12 @@ import {
   type TestInspector,
   type TestInspectOptions
 } from './inspect.ts';
-import { createSeededRng, fnv1a, getAllOwnEvents } from './utils.ts';
+import {
+  createSeededRng,
+  fnv1a,
+  getAllOwnEvents,
+  isStaleActorResult
+} from './utils.ts';
 import type { StatePath } from 'xstate/graph';
 
 export type {
@@ -1568,7 +1573,8 @@ class PropertyExecutionEngine<
   };
   private buffer: InspectionEvent[] = [];
   private rootRef: unknown;
-  private readonly srcByActorId = new Map<string, string>();
+  /** Keyed by actor, because a nested actor can reuse an id. */
+  private readonly srcByActor = new WeakMap<object, string>();
   private readonly resolvedBySrc = new Map<string, number>();
   /** Outcomes observed this run, in resolution order. */
   public readonly outcomes: TestOutcomeRecord[] = [];
@@ -1662,9 +1668,7 @@ class PropertyExecutionEngine<
         .children ?? {};
     const pending: string[] = [];
     for (const [id, child] of Object.entries(children)) {
-      const src = this.srcByActorId.get(
-        (child as { id?: string } | undefined)?.id ?? id
-      );
+      const src = child ? this.srcByActor.get(child) : undefined;
       if (src !== undefined && this.stubbedSources.has(src)) {
         continue;
       }
@@ -1698,7 +1702,7 @@ class PropertyExecutionEngine<
         >;
       }
     ).children?.[actorId];
-    const src = this.srcByActorId.get(actorId);
+    const src = child && this.srcByActor.get(child);
     return child?.getSnapshot?.().status === 'active' &&
       src !== undefined &&
       this.stubbedSources.has(src)
@@ -1767,6 +1771,19 @@ class PropertyExecutionEngine<
     return Math.max(0, scheduled.dueAt - this.clock.now());
   }
 
+  /** The milliseconds until the tested actor's first pending `after` timer. */
+  public getNextAfterTimerRemaining(): number | undefined {
+    const { timers = [] } = this.actor.getSnapshot() as {
+      timers?: ReadonlyArray<{ readonly event?: EventObject }>;
+    };
+    const remaining = timers.flatMap(({ event }) =>
+      event?.type === 'xstate.after'
+        ? (this.getAfterTimerRemaining(event as { delay?: unknown }) ?? [])
+        : []
+    );
+    return remaining.length ? Math.min(...remaining) : undefined;
+  }
+
   /**
    * Consumes the buffered inspection events, records root transitions into
    * `coverage`, and returns one {@link DrainedTransition} per transition.
@@ -1780,7 +1797,7 @@ class PropertyExecutionEngine<
     for (const inspected of buffered) {
       if (inspected.type === '@xstate.actor') {
         if (typeof inspected.src === 'string') {
-          this.srcByActorId.set(inspected.id, inspected.src);
+          this.srcByActor.set(inspected.actorRef, inspected.src);
         }
         continue;
       }
@@ -1791,7 +1808,11 @@ class PropertyExecutionEngine<
       const actorId =
         (inspected.actorRef as { id?: string } | undefined)?.id ?? '(unknown)';
       if (!isRoot) {
-        this.recordOutcome(actorId, inspected.snapshot);
+        this.recordOutcome(
+          inspected.actorRef,
+          actorId,
+          inspected.snapshot
+        );
       }
       drained.push({
         source: isRoot ? 'root' : 'child',
@@ -1813,11 +1834,15 @@ class PropertyExecutionEngine<
     return drained;
   }
 
-  private recordOutcome(actorId: string, snapshot: Snapshot<unknown>): void {
+  private recordOutcome(
+    actorRef: object,
+    actorId: string,
+    snapshot: Snapshot<unknown>
+  ): void {
     if (snapshot.status !== 'done' && snapshot.status !== 'error') {
       return;
     }
-    const src = this.srcByActorId.get(actorId);
+    const src = this.srcByActor.get(actorRef);
     if (src === undefined) {
       return;
     }
@@ -1904,6 +1929,8 @@ export class PropertyScenarioRunner<
   /** Set while a frontier's invoke result or delay is delivered. */
   private inPrefix = false;
   private frontierState: TSnapshot | undefined;
+  /** Results in the frontier that the model ignored as stale. */
+  private readonly staleResults = new Set<number>();
   /** Under eventual `sut.agreement`: when the SUT started to differ. */
   private disagreeSince: { step: number; ms: number } | undefined;
   /** Under eventual `sut.agreement`: the model's recent projections. */
@@ -2207,9 +2234,11 @@ export class PropertyScenarioRunner<
       initialSnapshot,
       initialEffects
     );
-    for (const event of this.prefixEvents) {
+    for (const [index, event] of this.prefixEvents.entries()) {
       if (this.frontierState && this.execution && isActorSystemEvent(event)) {
-        await this.deliverPrefixEvent(event);
+        if (!this.staleResults.has(index)) {
+          await this.deliverPrefixEvent(event);
+        }
       } else if (this.receiver && !this.receiveInputs.has(event.type)) {
         await this.receiveOutput(true, { event }, 'prefix');
       } else {
@@ -2228,9 +2257,20 @@ export class PropertyScenarioRunner<
     }
   }
 
-  /** The state a supplied frontier ends in. */
-  public setFrontierState(state: TSnapshot): void {
-    this.frontierState = state;
+  /** The supplied frontier that `prefixEvents` come from. */
+  public setFrontier(frontier: StatePath<TSnapshot, EventObject>): void {
+    this.frontierState = frontier.state;
+    let index = 0;
+    let previous: TSnapshot | undefined;
+    for (const { event, state } of frontier.steps) {
+      if (event.type !== XSTATE_INIT) {
+        if (previous && isStaleActorResult(event, state, previous)) {
+          this.staleResults.add(index);
+        }
+        index++;
+      }
+      previous = state;
+    }
   }
 
   /**
@@ -2242,9 +2282,17 @@ export class PropertyScenarioRunner<
     try {
       if (event.type === 'xstate.after') {
         const remaining = this.getAfterTimerRemaining(event);
-        if (remaining !== undefined) {
-          await this.advance(remaining);
+        if (remaining === undefined) {
+          return;
         }
+        const next = this.execution!.getNextAfterTimerRemaining()!;
+        if (next < remaining) {
+          this.diverge(
+            `Frontier not reached: it takes the ${String(event.delay)} delay of ${event.stateId}, but another delay is due ${remaining - next}ms earlier`,
+            { snapshot: this.snapshot }
+          );
+        }
+        await this.advance(remaining);
         return;
       }
       // A source without a stub delivers its own result, so it is not driven.
@@ -6033,7 +6081,7 @@ export async function propertyTest<
         // Automatic frontiers invent their invoke results, so they are not held
         // to them.
         if (frontierOptions && frontierContext) {
-          runner.setFrontierState(frontierContext.frontier.state);
+          runner.setFrontier(frontierContext.frontier);
         }
         runner.setDrain(options.drain);
         if (options.target) {
