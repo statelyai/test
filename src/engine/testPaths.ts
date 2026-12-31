@@ -578,7 +578,12 @@ function createPathAdapter<
                     `${formatEventForPath(event)} could not be resolved: ${describeStatus()}`
                   );
                 }
-                await runner.outcome(resolved.src, resolved.outcome);
+                await runner.outcome(
+                  resolved.src,
+                  resolved.outcome,
+                  false,
+                  (event as AnyEventObject).actorId
+                );
               } else if (event.type === AFTER_EVENT) {
                 // Advance exactly to the timer's due time: earlier timers
                 // already fired on earlier steps, and time spent in enclosing

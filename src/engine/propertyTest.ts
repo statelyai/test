@@ -1,5 +1,6 @@
 import type {
   ActorLogic,
+  AnyEventObject,
   AnyMachineSnapshot,
   AnyStateMachine,
   AnyTransitionDefinition,
@@ -53,7 +54,7 @@ import {
   sampleGenerator,
   type AnyTestEventDescriptor
 } from './eventDescriptors.ts';
-import { getShortestPaths } from 'xstate/graph';
+import { getShortestPaths, type TraversalEvent } from 'xstate/graph';
 import {
   createOutcomeStub,
   PropertyOutcomeRegistry,
@@ -130,6 +131,8 @@ export type TestActorOutcome =
  */
 export interface TestOutcomeRecord {
   readonly src: string;
+  /** The actor that resolved. Absent on fixtures from earlier versions. */
+  readonly actorId?: string;
   readonly occurrence: number;
   readonly outcome: TestActorOutcome;
 }
@@ -190,6 +193,8 @@ export type TestCommand<TEvent extends EventObject = EventObject> =
       /** Queues the next resolution of a stubbed invoke source. */
       readonly type: 'outcome';
       readonly src: string;
+      /** The actor to resolve. Without it, the oldest pending one of `src`. */
+      readonly actorId?: string;
       readonly outcome: TestActorOutcome;
       /**
        * Set when the runner added the command after the generated ones, to
@@ -1683,6 +1688,24 @@ class PropertyExecutionEngine<
     return pending.sort();
   }
 
+  /** The source of the running actor `actorId`, if a stub replaced it. */
+  public getStubbedSource(actorId: string): string | undefined {
+    const child = (
+      this.actor.getSnapshot() as {
+        children?: Record<
+          string,
+          { getSnapshot?: () => { status?: string } } | undefined
+        >;
+      }
+    ).children?.[actorId];
+    const src = this.srcByActorId.get(actorId);
+    return child?.getSnapshot?.().status === 'active' &&
+      src !== undefined &&
+      this.stubbedSources.has(src)
+      ? src
+      : undefined;
+  }
+
   /**
    * The milliseconds until the pending `xstate.after` timer for `event` is
    * due on the simulated clock, or `undefined` when no such timer is
@@ -1802,6 +1825,7 @@ class PropertyExecutionEngine<
     this.resolvedBySrc.set(src, occurrence + 1);
     this.outcomes.push({
       src,
+      actorId,
       occurrence,
       outcome:
         snapshot.status === 'done'
@@ -1877,6 +1901,9 @@ export class PropertyScenarioRunner<
   private drainMaxSteps = DEFAULT_DRAIN_STEPS;
   /** Set while the runner adds drain steps. */
   private draining = false;
+  /** Set while a frontier's invoke result or delay is delivered. */
+  private inPrefix = false;
+  private frontierState: TSnapshot | undefined;
   /** Under eventual `sut.agreement`: when the SUT started to differ. */
   private disagreeSince: { step: number; ms: number } | undefined;
   /** Under eventual `sut.agreement`: the model's recent projections. */
@@ -2181,7 +2208,9 @@ export class PropertyScenarioRunner<
       initialEffects
     );
     for (const event of this.prefixEvents) {
-      if (this.receiver && !this.receiveInputs.has(event.type)) {
+      if (this.frontierState && this.execution && isActorSystemEvent(event)) {
+        await this.deliverPrefixEvent(event);
+      } else if (this.receiver && !this.receiveInputs.has(event.type)) {
         await this.receiveOutput(true, { event }, 'prefix');
       } else {
         if (
@@ -2193,9 +2222,66 @@ export class PropertyScenarioRunner<
         await this.executeEvent(event, 'prefix', 'frontier', true);
       }
     }
+    this.checkFrontierReached();
     if (this.frontierId) {
       incrementCoverage(this.coverage.frontiers, this.frontierId);
     }
+  }
+
+  /** The state a supplied frontier ends in. */
+  public setFrontierState(state: TSnapshot): void {
+    this.frontierState = state;
+  }
+
+  /**
+   * Makes the running actor produce a frontier's invoke result or delay. An
+   * actor rejects these events when they are sent to it.
+   */
+  private async deliverPrefixEvent(event: AnyEventObject): Promise<void> {
+    this.inPrefix = true;
+    try {
+      if (event.type === 'xstate.after') {
+        const remaining = this.getAfterTimerRemaining(event);
+        if (remaining !== undefined) {
+          await this.advance(remaining);
+        }
+        return;
+      }
+      // A source without a stub delivers its own result, so it is not driven.
+      const src = this.execution!.getStubbedSource(event.actorId);
+      if (src !== undefined) {
+        await this.outcome(
+          src,
+          event.type === 'xstate.done.actor'
+            ? { ok: true, output: event.output }
+            : { ok: false, error: event.error },
+          false,
+          event.actorId
+        );
+      }
+    } finally {
+      this.inPrefix = false;
+    }
+  }
+
+  /** Fails a run whose invoke results or delays led away from its frontier. */
+  private checkFrontierReached(): void {
+    const expected = this.frontierState;
+    if (
+      !expected ||
+      !this.execution ||
+      !this.prefixEvents.some(isActorSystemEvent) ||
+      getPropertyConfigurationId(this.snapshot) ===
+        getPropertyConfigurationId(expected)
+    ) {
+      return;
+    }
+    const format = (snapshot: TSnapshot) =>
+      JSON.stringify((snapshot as { value?: unknown }).value);
+    this.diverge(
+      `Frontier not reached: expected ${format(expected)}, got ${format(this.snapshot)}. Declare the invoke sources it resolves in \`outcomes\`; otherwise the real actors decide the result`,
+      { expected, actual: this.snapshot }
+    );
   }
 
   public hasSutReceiver(): boolean {
@@ -3142,7 +3228,12 @@ export class PropertyScenarioRunner<
           `Property replay fixture contains an \`outcome\` command for "${command.src}" but the replay is running in pure mode: the fixture was recorded in executed mode; pass mode: 'executed'`
         );
       }
-      await this.outcome(command.src, command.outcome, command.drain === true);
+      await this.outcome(
+        command.src,
+        command.outcome,
+        command.drain === true,
+        command.actorId
+      );
     } else if (command.type === 'receive') {
       if ('reason' in command) {
         await this.checkReceiveLimit(command.wait !== false);
@@ -3156,11 +3247,15 @@ export class PropertyScenarioRunner<
     }
   }
 
-  /** Queues the next resolution of the stubbed invoke source `src`. */
+  /**
+   * Queues the next resolution of the stubbed invoke source `src`. `actorId`
+   * selects the actor to resolve when several share the source.
+   */
   public async outcome(
     src: string,
     outcome: TestActorOutcome,
-    drain = false
+    drain = false,
+    actorId?: string
   ): Promise<void> {
     this.assertStarted();
     this.recordGeneratedCommand();
@@ -3168,7 +3263,7 @@ export class PropertyScenarioRunner<
       throw new Error("Property `outcome` commands require `mode: 'executed'`");
     }
     const previousSnapshot = this.snapshot;
-    this.executionConfig.registry.provide(src, outcome);
+    this.executionConfig.registry.provide(src, outcome, actorId);
     await this.execution.drain();
     const drained = this.execution.consume(this.coverage);
     this.snapshot = this.execution.getSnapshot();
@@ -3176,9 +3271,13 @@ export class PropertyScenarioRunner<
     const entry: TestRuntimeTimelineEntry<TSnapshot, TEvent> = {
       kind: 'command',
       index: this.timeline.length,
-      command: drain
-        ? { type: 'outcome', src, outcome, drain: true }
-        : { type: 'outcome', src, outcome },
+      command: {
+        type: 'outcome',
+        src,
+        ...(actorId === undefined ? {} : { actorId }),
+        outcome,
+        ...(drain ? { drain: true as const } : {})
+      },
       previousSnapshot,
       snapshot: this.snapshot,
       effects: [],
@@ -4545,7 +4644,7 @@ export class PropertyScenarioRunner<
   }
 
   private recordGeneratedCommand(): void {
-    if (this.draining) return;
+    if (this.draining || this.inPrefix) return;
     this.generatedCommandCount++;
     this.coverage.maximumObservedSequenceLength = Math.max(
       this.coverage.maximumObservedSequenceLength,
@@ -4730,7 +4829,10 @@ interface PropertyFrontierContext<
   TSnapshot extends Snapshot<unknown>,
   TEvent extends EventObject
 > {
-  readonly frontier: StatePath<TSnapshot, TEvent>;
+  readonly frontier: StatePath<
+    TSnapshot,
+    TraversalEvent<TSnapshot, TEvent>
+  >;
   readonly index: number;
   readonly id: string;
 }
@@ -4740,7 +4842,10 @@ interface PropertyFrontierOptions<
   TSnapshot extends Snapshot<unknown>,
   TEvent extends EventObject
 > {
-  readonly paths: readonly StatePath<TSnapshot, TEvent>[];
+  readonly paths: readonly StatePath<
+    TSnapshot,
+    TraversalEvent<TSnapshot, TEvent>
+  >[];
   readonly select?: (
     context: PropertyFrontierContext<TSnapshot, TEvent>
   ) => boolean;
@@ -4921,10 +5026,12 @@ interface PropertyOptions<
   /**
    * Prefixes to start runs from: fixed paths, `{ paths, select,
    * runsPerFrontier }`, `'auto'` (coverage-guided), or
-   * `{ strategy: 'target' }` (targeted search).
+   * `{ strategy: 'target' }` (targeted search). Fixed paths can contain invoke
+   * results and delays. In `'executed'` mode, declare the sources they resolve
+   * in `outcomes`.
    */
   readonly frontiers?:
-    | readonly StatePath<TSnapshot, TEvent>[]
+    | readonly StatePath<TSnapshot, TraversalEvent<TSnapshot, TEvent>>[]
     | PropertyFrontierOptions<TSnapshot, TEvent>
     | 'auto'
     | PropertyAutoFrontierOptions
@@ -5232,6 +5339,15 @@ function getLabelExpectationFailures(
     }
   }
   return failures;
+}
+
+/** Events the actor system delivers itself; an actor rejects them when sent. */
+function isActorSystemEvent(event: EventObject): boolean {
+  return (
+    event.type === 'xstate.done.actor' ||
+    event.type === 'xstate.error.actor' ||
+    event.type === 'xstate.after'
+  );
 }
 
 function getFrontierId<
@@ -5896,7 +6012,7 @@ export async function propertyTest<
           options.input,
           options.start?.snapshot,
           options.start?.serializeSnapshot,
-          prefixEvents,
+          prefixEvents as readonly EventFromSource<TSource>[],
           frontierContext?.id,
           options.sut,
           options.states,
@@ -5914,6 +6030,11 @@ export async function propertyTest<
               }
             : undefined
         );
+        // Automatic frontiers invent their invoke results, so they are not held
+        // to them.
+        if (frontierOptions && frontierContext) {
+          runner.setFrontierState(frontierContext.frontier.state);
+        }
         runner.setDrain(options.drain);
         if (options.target) {
           runner.setTargetFunction(options.target);
