@@ -279,7 +279,7 @@ describe('paths that contain synthetic events', () => {
       await testPaths(inline, {
         mode: 'executed',
         fromEvents,
-        failures: { key: 'k', replay: 'only', load }
+        failures: { key: 'k', replay: 'only', load, onFailure: vi.fn() }
       });
       expect(load).toHaveBeenCalledWith('k');
       expect(calls).toBe(0);
