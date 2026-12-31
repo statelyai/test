@@ -135,6 +135,28 @@ states. In executed mode, each `xstate.after` step advances the clock to that
 timer's due time, read from the actor's scheduler, so a delay computed at
 runtime works too.
 
+Paths from `xstate/graph` can list these events themselves. In executed mode,
+`testPaths()` stubs the invoked actor with the listed result, so the real
+service does not run. The actor must be registered by name in `actors`.
+`actorId` is the invoke's `id`, which defaults to the state's id and a number:
+
+```ts
+import { getShortestPaths } from 'xstate/graph';
+
+const paths = getShortestPaths(orderMachine, {
+  events: [
+    { type: 'SUBMIT' },
+    {
+      type: 'xstate.done.actor',
+      actorId: 'order.charging:0',
+      output: { id: 'ch_1' }
+    }
+  ]
+});
+
+await testPaths(orderMachine, { mode: 'executed', paths });
+```
+
 In executed mode, the runner also calls `session.advance(ms)` with the same
 amount before it compares the SUT with the model, so a SUT on fake timers or a
 deterministic simulation runtime keeps time with the model. Events the hook

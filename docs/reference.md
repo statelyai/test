@@ -107,8 +107,8 @@ In addition to the shared options:
 | `pathGenerator` | `'shortest'` | `'shortest'`, `'simple'`, `'edges'`, or a custom `PathGenerator`. |
 | `cases` | none | Exact payload arrays or snapshot functions, keyed by event type. An entry overrides any generator for that type. Implies `'edges'`. |
 | `checkUnhandled` | none | A map of event types to `true` or predicates receiving `{ snapshot, event }`. Adds no-op checks only where the machine cannot handle the event. Implies `'edges'`. |
-| `paths` | none | Runs these paths instead of generating any. |
-| `fromEvents` | none | Runs the single path built from this event sequence. |
+| `paths` | none | Runs these paths instead of generating any. They can contain invoke results (`xstate.done.actor`, `xstate.error.actor`) and delays (`xstate.after`). |
+| `fromEvents` | none | Runs the single path built from this event sequence. Accepts the same events as `paths`. |
 | `strictReplay` | none | With `fromEvents` on an XState machine, rejects unhandled events before SUT setup. Use `start.snapshot` or `fromState` to replay from a snapshot. Pass `true` or `{ allowUnhandled: ({ snapshot, event }) => boolean }` for intentional no-ops. |
 | `cover` | none | Plans walks that collectively cover the named steps or consecutive step sequences before executing them. |
 | `samples` | `3` | Payloads sampled from each event case and outcome generator. An integer of at least `1`. |

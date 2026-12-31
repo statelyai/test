@@ -46,7 +46,12 @@ import {
   getSimplePaths,
   serializeSnapshot
 } from 'xstate/graph';
-import type { PathGenerator, StatePath, TraversalOptions } from 'xstate/graph';
+import type {
+  PathGenerator,
+  StatePath,
+  TraversalEvent,
+  TraversalOptions
+} from 'xstate/graph';
 
 export type { TestCoverOptions, TestCoverStep } from './coverPaths.ts';
 
@@ -133,7 +138,10 @@ interface PathOptions<
    * Paths to execute. Defaults to the shortest paths through the machine, or
    * to whatever `pathGenerator` produces.
    */
-  readonly paths?: readonly StatePath<TSnapshot, TEvent>[];
+  readonly paths?: readonly StatePath<
+    TSnapshot,
+    TraversalEvent<TSnapshot, TEvent>
+  >[];
   /**
    * `'shortest'` (the default), `'simple'`, `'edges'`, or a custom
    * {@link PathGenerator}. `'events'` is implied by `fromEvents`.
@@ -161,7 +169,7 @@ interface PathOptions<
         }) => boolean);
   };
   /** Executes a single path built from this literal event sequence. */
-  readonly fromEvents?: readonly TEvent[];
+  readonly fromEvents?: readonly TraversalEvent<TSnapshot, TEvent>[];
   /** Rejects events the machine cannot handle in a fromEvents replay. */
   readonly strictReplay?:
     | true
@@ -941,6 +949,21 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
     ...Object.keys(exactCases ?? {}),
     ...Object.keys(probes ?? {})
   ];
+  const collectInvokeSources = (snapshot: TSnapshot) => {
+    const { nodes = [] } = snapshot as unknown as {
+      nodes?: readonly {
+        invoke?: readonly { id: string; src: string | undefined }[];
+      }[];
+    };
+    for (const stateNode of nodes) {
+      for (const invokeDef of stateNode.invoke ?? []) {
+        // Only registered sources have a key to declare outcomes under.
+        if (invokeDef.src !== undefined) {
+          invokeSrcById.set(invokeDef.id, invokeDef.src);
+        }
+      }
+    }
+  };
   const traversalEvents = (snapshot: TSnapshot): readonly TEvent[] => {
     // A machine's own events exclude anything only a wildcard (`'*'`) handler
     // accepts, so the declared types are unioned in rather than replaced.
@@ -948,20 +971,7 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
     const internal: TEvent[] = [];
     const afterEvents: TEvent[] = [];
     if (typeof (snapshot as { nodes?: unknown }).nodes === 'object') {
-      for (const stateNode of (
-        snapshot as unknown as {
-          nodes: readonly {
-            invoke?: readonly { id: string; src: string | undefined }[];
-          }[];
-        }
-      ).nodes) {
-        for (const invokeDef of stateNode.invoke ?? []) {
-          // Only registered sources have a key to declare outcomes under.
-          if (invokeDef.src !== undefined) {
-            invokeSrcById.set(invokeDef.id, invokeDef.src);
-          }
-        }
-      }
+      collectInvokeSources(snapshot);
       for (const event of getAllOwnEvents(snapshot as never)) {
         const { type } = event as AnyEventObject;
         if (!isInternalEventType(type)) {
@@ -1145,7 +1155,7 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
       }
     } else if (options.paths) {
       pathGeneratorKind = 'custom';
-      paths = options.paths;
+      paths = options.paths as readonly StatePath<TSnapshot, TEvent>[];
     } else if (options.fromEvents) {
       const { fromEvents, strictReplay } = options;
       if (strictReplay && !isMachineLogic(testLogic)) {
@@ -1158,10 +1168,10 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
       paths = generatePaths(() =>
         getPathsFromEvents(
           testLogic,
-          [...fromEvents],
+          [...fromEvents] as TEvent[],
           fromEventsOptions as never
         )
-      );
+      ) as readonly StatePath<TSnapshot, TEvent>[];
       if (strictReplay) {
         const path = paths[0];
         if (!path) {
@@ -1194,14 +1204,14 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
         const pathGenerator = options.pathGenerator;
         generated = generatePaths(() =>
           pathGenerator(testLogic, traversalOptions as never)
-        );
+        ) as readonly StatePath<TSnapshot, TEvent>[];
       } else {
         pathGeneratorKind = options.pathGenerator ?? 'shortest';
         generated = generatePaths(() =>
           pathGeneratorKind === 'simple'
             ? getSimplePaths(testLogic, traversalOptions as never)
             : getShortestPaths(testLogic, traversalOptions as never)
-        );
+        ) as readonly StatePath<TSnapshot, TEvent>[];
       }
       paths = options.allowDuplicatePaths
         ? generated
@@ -1230,8 +1240,33 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
   const extraEvents: Record<string, unknown> = {};
   /** Invoke sources a path resolves, so executed mode can stub them. */
   const stubbedSources = new Set<string>();
+  /**
+   * Generated invoke results already carry their outcome. One from `paths` or
+   * `fromEvents` gets it here, so executed mode can stub the invoked source.
+   */
+  const labelSuppliedOutcome = (event: TEvent) => {
+    const { type, actorId, output, error } = event as AnyEventObject;
+    if (
+      outcomeByEvent.has(event) ||
+      (type !== DONE_ACTOR_EVENT && type !== ERROR_ACTOR_EVENT)
+    ) {
+      return;
+    }
+    const src = invokeSrcById.get(actorId);
+    if (src !== undefined) {
+      outcomeByEvent.set(event, {
+        src,
+        outcome:
+          type === DONE_ACTOR_EVENT ? { ok: true, output } : { ok: false, error }
+      });
+    }
+  };
   for (const path of paths) {
-    for (const step of path.steps) {
+    for (const [index, step] of path.steps.entries()) {
+      if (index > 0) {
+        // The state the event was taken from, which has the invoke.
+        collectInvokeSources(path.steps[index - 1].state);
+      }
       const { type } = step.event;
       if (
         type === XSTATE_INIT ||
@@ -1241,6 +1276,9 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
         continue;
       }
       if (isInternalEventType(type)) {
+        if (mode === 'executed') {
+          labelSuppliedOutcome(step.event);
+        }
         const resolved = outcomeByEvent.get(step.event as unknown as object);
         if (resolved) {
           stubbedSources.add(resolved.src);

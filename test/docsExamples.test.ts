@@ -612,6 +612,24 @@ describe('docs: How-to guides', () => {
     );
   });
 
+  it('Run supplied paths with invoke results', async () => {
+    const paths = getShortestPaths(orderMachine, {
+      events: [
+        { type: 'SUBMIT' },
+        {
+          type: 'xstate.done.actor',
+          actorId: 'order.charging:0',
+          output: { id: 'ch_1' }
+        }
+      ]
+    });
+    const { coverage } = await testPaths(orderMachine, {
+      mode: 'executed',
+      paths
+    });
+    expect(coverage.stateNodes.covered).toContain('order.confirmed');
+  });
+
   it('Test delayed transitions', async () => {
     const { coverage } = await propertyTest(orderMachine, {
       seed: 1,
