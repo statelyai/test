@@ -52,8 +52,16 @@ const paths: StatePath<Snapshot, Event>[] = getShortestPaths(machine, {
   events
 });
 
-void function publicTypes() {
-  void publicTestPaths(machine, { paths, fromEvents: events });
+void async function publicTypes() {
+  const { results } = await publicTestPaths(machine, { paths });
+  for (const { event } of results[0].path.steps) {
+    if (event.type === 'xstate.done.actor') {
+      event.actorId satisfies string;
+    }
+    // @ts-expect-error The event can be an invoke result or a delay.
+    void event.total;
+  }
+  void publicTestPaths(machine, { fromEvents: events });
   void publicTestPaths(machine, {
     // @ts-expect-error An unknown event is still rejected.
     fromEvents: [{ type: 'UNKNOWN' }]
@@ -233,4 +241,42 @@ describe('paths that contain synthetic events', () => {
     expect(results[0].path.state.value).toBe('idle');
     expect(calls).toBe(0);
   });
+
+  it.each([
+    ['accepted', [{ type: 'GO' }]],
+    ['late', [{ type: 'GO' }, { type: 'RESET' }]]
+  ] as const)(
+    'rejects an %s result for an actor that is not registered by name',
+    async (_name, before) => {
+      let calls = 0;
+      const inline = createMachine({
+        schemas: { events: { GO: types<{}>(), RESET: types<{}>() } },
+        initial: 'idle',
+        states: {
+          idle: { on: { GO: { target: 'loading' } } },
+          loading: {
+            on: { RESET: { target: 'idle' } },
+            invoke: {
+              id: 'r',
+              src: createAsyncLogic({
+                run: async (): Promise<number> => ++calls
+              }),
+              onDone: { target: 'done' }
+            }
+          },
+          done: {}
+        }
+      });
+      const fromEvents = [
+        ...before,
+        { type: 'xstate.done.actor', actorId: 'r', output: 1 } as const
+      ];
+      await expect(
+        testPaths(inline, { mode: 'executed', fromEvents })
+      ).rejects.toThrow('Cannot stub actor "r"');
+      expect(calls).toBe(0);
+      // Pure mode runs no services, so it needs no name.
+      await testPaths(inline, { mode: 'pure', fromEvents });
+    }
+  );
 });

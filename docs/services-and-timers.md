@@ -137,7 +137,8 @@ runtime works too.
 
 Paths from `xstate/graph` can list these events themselves. In executed mode,
 `testPaths()` stubs the invoked actor with the listed result, so the real
-service does not run. The actor must be registered by name in `actors`.
+service does not run. The actor must be registered by name in `actors`;
+otherwise `testPaths()` throws before it runs any path.
 `actorId` is the invoke's `id`, which defaults to the state's id and a number:
 
 ```ts
