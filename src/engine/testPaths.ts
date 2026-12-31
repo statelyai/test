@@ -115,7 +115,8 @@ export interface TestPathRunResult<
   TSnapshot extends Snapshot<unknown>,
   TEvent extends EventObject
 > {
-  readonly path: StatePath<TSnapshot, TEvent>;
+  /** Its steps can include invoke results and delays, as well as `TEvent`. */
+  readonly path: StatePath<TSnapshot, TraversalEvent<TSnapshot, TEvent>>;
   readonly passed: boolean;
   readonly error?: unknown;
 }
@@ -971,20 +972,21 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
     ...Object.keys(exactCases ?? {}),
     ...Object.keys(probes ?? {})
   ];
-  /** The active invokes of a snapshot, as `[id, src]`. */
-  const getInvokeSources = (snapshot: TSnapshot): [string, string][] => {
+  /** The active invokes of a snapshot. Inline actor logic has no `src`. */
+  const getInvokes = (snapshot: TSnapshot) => {
     const { nodes = [] } = snapshot as unknown as {
       nodes?: readonly {
         invoke?: readonly { id: string; src: string | undefined }[];
       }[];
     };
-    // Only registered sources have a key to declare outcomes under.
-    return nodes.flatMap((stateNode) =>
-      (stateNode.invoke ?? []).flatMap(({ id, src }): [string, string][] =>
-        src === undefined ? [] : [[id, src]]
-      )
-    );
+    return nodes.flatMap((stateNode) => stateNode.invoke ?? []);
   };
+  /** The active invokes of registered sources, as `[id, src]`. */
+  const getInvokeSources = (snapshot: TSnapshot): [string, string][] =>
+    // Only registered sources have a key to declare outcomes under.
+    getInvokes(snapshot).flatMap(({ id, src }): [string, string][] =>
+      src === undefined ? [] : [[id, src]]
+    );
   const traversalEvents = (snapshot: TSnapshot): readonly TEvent[] => {
     // A machine's own events exclude anything only a wildcard (`'*'`) handler
     // accepts, so the declared types are unioned in rather than replaced.
@@ -1289,9 +1291,17 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
     ) {
       return;
     }
-    const findSource = (snapshot: TSnapshot) =>
-      getInvokeSources(snapshot).find(([id]) => id === actorId)?.[1];
-    const src = findSource(previous);
+    const findInvoke = (snapshot: TSnapshot) =>
+      getInvokes(snapshot).find(({ id }) => id === actorId);
+    // Without a name there is nothing to stub, so the real service would run.
+    const rejectUnregistered = () => {
+      if (options.paths || options.fromEvents) {
+        throw new Error(
+          `Cannot stub actor "${actorId}" for the \`${type}\` event at step ${index}. Register its logic by name in the machine's \`actors\`.`
+        );
+      }
+    };
+    const src = findInvoke(previous)?.src;
     const ignored = step.state === previous;
     const { children } = previous as unknown as {
       children?: Record<string, { sessionId?: string } | undefined>;
@@ -1309,12 +1319,18 @@ export async function testPaths<TSource extends ActorLogic<any, any, any>>(
         // The path still controls this actor, so its service must not run, even
         // if the actor was stopped before the result.
         for (let earlier = index - 1; earlier >= 0; earlier--) {
-          const controlled = findSource(steps[earlier].state);
-          if (controlled !== undefined) {
-            stubbedSources.add(controlled);
+          const controlled = findInvoke(steps[earlier].state);
+          if (controlled) {
+            if (controlled.src === undefined) {
+              rejectUnregistered();
+            } else {
+              stubbedSources.add(controlled.src);
+            }
             break;
           }
         }
+      } else {
+        rejectUnregistered();
       }
     } else {
       outcomeByStep.set(step, {
