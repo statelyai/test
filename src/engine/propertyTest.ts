@@ -1771,17 +1771,20 @@ class PropertyExecutionEngine<
     return Math.max(0, scheduled.dueAt - this.clock.now());
   }
 
-  /** The milliseconds until the tested actor's first pending `after` timer. */
-  public getNextAfterTimerRemaining(): number | undefined {
+  /** The tested actor's `after` events due within less than `milliseconds`. */
+  public getAfterEventsDueBefore(
+    milliseconds: number
+  ): readonly AnyEventObject[] {
     const { timers = [] } = this.actor.getSnapshot() as {
-      timers?: ReadonlyArray<{ readonly event?: EventObject }>;
+      timers?: ReadonlyArray<{ readonly event?: AnyEventObject }>;
     };
-    const remaining = timers.flatMap(({ event }) =>
-      event?.type === 'xstate.after'
-        ? (this.getAfterTimerRemaining(event as { delay?: unknown }) ?? [])
+    return timers.flatMap(({ event }) =>
+      event?.type === 'xstate.after' &&
+      (this.getAfterTimerRemaining(event as { delay?: unknown }) ??
+        Infinity) < milliseconds
+        ? [event]
         : []
     );
-    return remaining.length ? Math.min(...remaining) : undefined;
   }
 
   /**
@@ -2281,36 +2284,42 @@ export class PropertyScenarioRunner<
     this.inPrefix = true;
     try {
       if (event.type === 'xstate.after') {
-        let remaining = this.getAfterTimerRemaining(event);
-        while (remaining !== undefined) {
-          const next = this.execution!.getNextAfterTimerRemaining()!;
-          const timelineStart = this.timeline.length;
-          await this.advance(next);
-          if (next === remaining) {
-            return;
+        const remaining = this.getAfterTimerRemaining(event);
+        if (remaining === undefined) {
+          return;
+        }
+        const due = this.execution!.getAfterEventsDueBefore(remaining);
+        const timelineStart = this.timeline.length;
+        await this.advance(remaining);
+        // An earlier timer can fire without a transition, such as when its
+        // condition is false. If it did take one, the frontier's order is wrong.
+        for (const entry of this.timeline.slice(timelineStart)) {
+          if (
+            entry.kind !== 'actorEvent' ||
+            entry.source !== 'root' ||
+            !entry.transitionIds.length
+          ) {
+            continue;
           }
-          // An earlier timer can fire without a transition, such as when its
-          // guard is false. If it did take one, the frontier's order is wrong.
-          const earlier = this.timeline
-            .slice(timelineStart)
-            .find(
-              (entry) =>
-                entry.kind === 'actorEvent' &&
-                entry.source === 'root' &&
-                // The scheduler wraps the event that a timer delivers.
-                (entry.event.type === 'xstate.timer'
-                  ? (entry.event as AnyEventObject).event
-                  : entry.event
-                ).type === 'xstate.after' &&
-                entry.transitionIds.length > 0
-            );
-          if (earlier) {
+          // The scheduler wraps the event that a timer delivers.
+          const fired = (
+            entry.event.type === 'xstate.timer'
+              ? (entry.event as AnyEventObject).event
+              : entry.event
+          ) as AnyEventObject;
+          if (
+            due.some(
+              ({ delay, stateId }) =>
+                fired.type === 'xstate.after' &&
+                fired.delay === delay &&
+                fired.stateId === stateId
+            )
+          ) {
             this.diverge(
-              `Frontier not reached: it takes the ${String(event.delay)} delay of ${event.stateId}, but another delay is due ${remaining - next}ms earlier`,
+              `Frontier not reached: it takes the ${String(event.delay)} delay of ${event.stateId}, but the ${String(fired.delay)} delay of ${fired.stateId} is due earlier`,
               { snapshot: this.snapshot }
             );
           }
-          remaining = this.getAfterTimerRemaining(event);
         }
         return;
       }

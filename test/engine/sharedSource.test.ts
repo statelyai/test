@@ -310,7 +310,9 @@ describe('frontiers with invoke results and delays', () => {
         frontiers: getPathsFromEvents(timers, events as never)
       } as never);
     await run([a, b]);
-    await expect(run([b, a])).rejects.toThrow('due 100ms earlier');
+    await expect(run([b, a])).rejects.toThrow(
+      'the 100 delay of timers.a.wait is due earlier'
+    );
   });
 
   it('passes an earlier delay that takes no transition', async () => {
@@ -327,6 +329,16 @@ describe('frontiers with invoke results and delays', () => {
       ...campaign,
       events: {},
       commands: { checkpoint: constant({}) },
+      // The frontier's delay is one step, however many timers fire during it.
+      temporal: [
+        {
+          type: 'respond',
+          id: 'done',
+          trigger: ({ snapshot }: any) => snapshot.value === 'on',
+          response: ({ snapshot }: any) => snapshot.value === 'done',
+          within: 1
+        }
+      ],
       frontiers: getPathsFromEvents(wait, [
         { type: 'xstate.after', delay: 200, stateId: 'wait.on' }
       ] as never)
