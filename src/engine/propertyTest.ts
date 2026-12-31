@@ -6415,8 +6415,9 @@ export interface ReplayTestOptions<TSource extends ActorLogic<any, any, any>> {
    * `'failure'` (the default) expects the fixture to reproduce its recorded
    * failure. Resolves with that failure, and throws
    * {@link ReplayNotReproducedError} when nothing fails. A failure at a
-   * different step than the recorded one is thrown. `'pass'` expects the whole
-   * timeline to replay cleanly. Resolves with the trace, and throws any failure.
+   * different step than the recorded one, or any failure of a fixture from a
+   * passing run, is thrown. `'pass'` expects the whole timeline to replay
+   * cleanly. Resolves with the trace, and throws any failure.
    */
   readonly expect?: 'failure' | 'pass';
 }
@@ -6625,8 +6626,13 @@ export async function replayTest<TSource extends ActorLogic<any, any, any>>(
     if (
       options.expect !== 'pass' &&
       error instanceof ModelTestFailureError &&
-      // A failure at another step is not the recorded one.
-      (failedAt === undefined || error.fixture?.failedAt === failedAt)
+      // A fixture from a passing run has no recorded failure to reproduce, and
+      // a failure at another step is not the recorded one. Replaying an
+      // `advance` can count fewer steps than the recorded run did, so a failure
+      // after the same number of timeline entries matches too.
+      failedAt !== undefined &&
+      (error.fixture?.failedAt === failedAt ||
+        error.fixture?.timeline.length === timeline.length)
     ) {
       return error as unknown as ModelTestFailureError<
         SnapshotFromSource<TSource>,

@@ -432,7 +432,7 @@ disagree.
 
 | Option | Default | Description |
 | --- | --- | --- |
-| `expect` | `'failure'` | `'failure'` stops at `failedAt` and resolves with the reproduced failure. It throws `ReplayNotReproducedError` when nothing fails, and the failure itself when it happens at another step. `'pass'` replays everything, resolves with the trace, and throws any failure. |
+| `expect` | `'failure'` | `'failure'` stops at `failedAt` and resolves with the reproduced failure. It throws `ReplayNotReproducedError` when nothing fails, and the failure itself when it happens at another step or the fixture records no failure. `'pass'` replays everything, resolves with the trace, and throws any failure. |
 | `invariant`, `temporal`, `sut`, `reference`, `states` | none | The oracles to replay against. |
 | `mode` | the fixture's mode | `'executed'` replays against a real actor with recorded outcomes stubbed. |
 | `actors` | none | Logic to provide before replaying. Executed mode only. |

@@ -321,7 +321,7 @@ it('aborts a timed-out receive and records a retryable receive step', async () =
         })
       }
     })
-  ).resolves.toMatchObject({
+  ).rejects.toMatchObject({
     name: 'ModelTestFailureError',
     cause: expect.objectContaining({
       message: expect.stringMatching(/Timed out.*SUT output/)
@@ -483,9 +483,9 @@ it('does not reproduce an output limit after the SUT removes the excess output',
         count-- > 0 ? { type: 'TICK' } : new Promise<never>(() => {})
     })
   });
-  await expect(
-    replayTest(flow, fixture, { sut: sut(101) })
-  ).resolves.toMatchObject({ message: expect.stringContaining('100 outputs') });
+  await expect(replayTest(flow, fixture, { sut: sut(101) })).rejects.toThrow(
+    '100 outputs'
+  );
   await expect(
     replayTest(flow, fixture, { sut: sut(100) })
   ).rejects.toBeInstanceOf(ReplayNotReproducedError);

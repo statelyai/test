@@ -26,7 +26,8 @@ to happen again. It stops at the recorded failing step and resolves with the
 reproduced `ModelTestFailureError`, so you can log its `message` or check its
 `cause`. When nothing fails, it throws `ReplayNotReproducedError`. When the
 replay fails at a different step, it throws that failure, because it is not the
-recorded one.
+recorded one. A fixture from a passing run records no failure, so any failure
+is thrown.
 
 Once the bug is fixed, pass `expect: 'pass'` to keep the fixture as a
 regression test. The whole fixture must then replay without failing:

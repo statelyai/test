@@ -5,7 +5,7 @@ import {
   replayTest,
   type TestFixture
 } from '../../src/engine/index.ts';
-import { constant, randomAdapter } from './propertyTestAdapter.ts';
+import { constant, integer, randomAdapter } from './propertyTestAdapter.ts';
 
 const counterMachine = createMachine({
   id: 'counter',
@@ -161,6 +161,48 @@ describe('replayTest', () => {
       name: 'ModelTestFailureError',
       fixture: { failedAt: 1 }
     });
+  });
+
+  it('throws a failure of a fixture that records none', async () => {
+    const passing: TestFixture = {
+      formatVersion: 2,
+      start: { type: 'input', input: undefined },
+      timeline: [
+        {
+          kind: 'event',
+          command: {
+            type: 'event',
+            event: { type: 'INC', value: 5 } as { type: string },
+            phase: 'generated',
+            origin: 'generator'
+          }
+        }
+      ]
+    };
+
+    await expect(
+      replayTest(counterMachine, passing, { invariant: failingInvariant })
+    ).rejects.toBeInstanceOf(ModelTestFailureError);
+  });
+
+  it('reproduces a failure after an `advance` without a SUT clock', async () => {
+    const failure: ModelTestFailureError = await propertyTest(counterMachine, {
+      adapter: randomAdapter({ seed: 7, numRuns: 20, maxCommands: 8 }),
+      events: { INC: constant({ value: 2 }) },
+      commands: { advance: integer(1, 10) },
+      invariant: failingInvariant
+    }).then(
+      () => expect.unreachable(),
+      (error) => error
+    );
+    expect(
+      failure.fixture!.timeline.map(({ command }) => command.type)
+    ).toContain('advance');
+
+    const replayed = await replayTest(counterMachine, failure.fixture!, {
+      invariant: failingInvariant
+    });
+    expect(replayed.trace.events).toEqual(failure.trace.events);
   });
 
   it('types the result by `expect`', async () => {
