@@ -15,7 +15,7 @@ The machine still decides what is correct. The runtime decides what time it is a
 | Effect `TestClock`                                            | Effect's clock and `Effect.sleep`                                                                   | `advance(ms)`                    |
 | fast-check scheduler (`scheduler: true`)                      | The order of async work routed through it                                                           | `withScheduledSut()`             |
 | [`withTiming()`](./concurrency.md#delay-reorder-and-lose-calls) | When calls made through it run, and which ones get lost                                             | `context.timing`                 |
-| [tear](https://github.com/anomalyco/tear) `@anomaly/tear/dst` | Timers, `Date`, `Math.random`, SQLite and loopback network, through its Bun, Vitest, or Jest runner | `advance(ms)` and `context.seed` |
+| [tear](https://github.com/anomalyco/tear) `@anomaly/tear/dst` | Timers, `Date`, `Math.random`, SQLite and loopback network, through its Bun, Vitest, or Jest runner | `withTearSut()`                  |
 
 ## The contract
 
@@ -126,6 +126,7 @@ Build a runtime with `TestClock.layer()` for each run, and move it with `TestClo
 ```ts
 import { Effect, Fiber, ManagedRuntime } from "effect";
 import * as TestClock from "effect/testing/TestClock";
+import type { SnapshotFrom } from "xstate";
 
 const sut = {
   create: () => {
@@ -157,7 +158,8 @@ const sut = {
       dispose: () => runtime.dispose(),
     };
   },
-  projectModel: (snapshot) => snapshot.context,
+  projectModel: (snapshot: SnapshotFrom<typeof autosaveMachine>) =>
+    snapshot.context,
 };
 ```
 
@@ -167,43 +169,28 @@ const sut = {
 
 ## tear
 
-[tear](https://github.com/anomalyco/tear) runs test files on a deterministic runtime. Under its Bun preload, or its Vitest or Jest runner, timers, `Date`, `Math.random` and SQLite are virtual, and `@anomaly/tear/dst` controls them. Reseed it with the run's seed in `create()`, and advance it in `advance()`:
+[tear](https://github.com/anomalyco/tear) runs test files on a deterministic runtime: timers, `Date`, `Math.random`, SQLite, and the loopback network are virtual. Wrap the SUT in `withTearSut()` to seed it for each run and move its clock:
 
 ```ts
-// autosave.dst.test.ts, run with bun test and
-// preload = ["@anomaly/tear/bun/preload"] in bunfig.toml
-import { test } from "bun:test";
-import * as fc from "fast-check";
-import { dst } from "@anomaly/tear/dst";
-import { propertyTest } from "@statelyai/test";
+import type { EventFrom, SnapshotFrom } from "xstate";
+import { withTearSut } from "@statelyai/test/tear";
 
-test("autosave", async () => {
-  await propertyTest(autosaveMachine, {
-    mode: "executed",
-    events: { EDIT: fc.constant({}) },
-    commands: { advance: fc.integer({ min: 100, max: 1500 }) },
-    sut: {
-      create: ({ seed }) => {
-        dst.configure({ seed: BigInt(seed) }); // resets the clock and the RNG
-        const app = new Autosave();
-        return {
-          send: () => app.edit(),
-          read: () => ({ edits: app.edits, saved: app.saved }),
-          advance: async (ms) => {
-            await dst.advanceMs(ms);
-            return [];
-          },
-        };
-      },
-      projectModel: (snapshot) => snapshot.context,
-    },
-  });
+const sut = withTearSut<
+  SnapshotFrom<typeof autosaveMachine>,
+  EventFrom<typeof autosaveMachine>
+>({
+  create: () => {
+    const app = new Autosave();
+    return {
+      send: () => app.edit(),
+      read: () => ({ edits: app.edits, saved: app.saved }),
+    };
+  },
+  projectModel: (snapshot) => snapshot.context,
 });
 ```
 
-Without the reseed, the runtime's random draws carry over from the runs before. A failure found mid-campaign then doesn't reproduce from its fixture, because the SUT draws different numbers on replay.
-
-tear also runs tests of its own that drive real processes, a browser, or Workers, with tear as their network and scheduler. To use a machine as the oracle for those, see [tear's documentation](https://github.com/anomalyco/tear/tree/dev/web/book/src/content/docs).
+tear can also run the test itself, over one app or over several processes on a simulated network, with a machine judging the app. See [Test with tear](./tear.md).
 
 ## Replay a failure
 
@@ -217,6 +204,7 @@ await replayTest(autosaveMachine, failure.fixture, { sut });
 
 ## Next steps
 
+- [Test with tear](./tear.md)
 - [Services and timers](./services-and-timers.md)
 - [Replay and save failures](./failures.md)
 - [Test concurrency](./concurrency.md)

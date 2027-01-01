@@ -1,0 +1,2 @@
+[test]
+preload = ["@anomaly/tear/bun/preload"]
