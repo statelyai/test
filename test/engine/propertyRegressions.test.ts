@@ -425,13 +425,13 @@ describe('clock-delivered events in fixtures', () => {
 
     // The fixture reproduces its recorded failure, with the same clock events
     // delivered in the same order.
-    const replayed = (await replayTest(timerMachine as any, fixture, {
+    const replayed = await replayTest(timerMachine as any, fixture, {
       invariant: ({ snapshot }: any) => {
         if (snapshot.context.ticks >= 2) {
           throw new Error('too many ticks');
         }
       }
-    }).catch((cause) => cause)) as ModelTestFailureError;
+    });
 
     expect(replayed).toBeInstanceOf(ModelTestFailureError);
     expect(replayed.trace.timeline.map((entry: any) => entry.command)).toEqual(

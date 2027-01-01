@@ -138,7 +138,7 @@ describe('inspect', () => {
         ...options,
         inspect: replay.inspect
       })
-    ).rejects.toBeInstanceOf(ModelTestFailureError);
+    ).resolves.toBeInstanceOf(ModelTestFailureError);
     expect(replay.steps()).toEqual([
       'xstate.init -> cart (active)',
       'NEXT -> payment (active)',

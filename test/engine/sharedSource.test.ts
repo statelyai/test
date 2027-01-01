@@ -138,7 +138,9 @@ describe('actors that share an invoke source', () => {
 
     await expect(
       replayTest(parallel, fixture, { invariant })
-    ).rejects.toThrow('split result');
+    ).resolves.toMatchObject({
+      message: expect.stringContaining('split result')
+    });
 
     // Without `outcome` commands, as when real actors ran, the recorded
     // outcomes are seeded instead.
@@ -279,7 +281,9 @@ describe('frontiers with invoke results and delays', () => {
     }).catch((error) => error)) as ModelTestFailureError;
     await expect(
       replayTest(order, failure.fixture as TestFixture, { invariant })
-    ).rejects.toThrow('archived');
+    ).resolves.toMatchObject({
+      message: expect.stringContaining('archived')
+    });
   });
 
   it('fails when the real actor leads away from the frontier', async () => {

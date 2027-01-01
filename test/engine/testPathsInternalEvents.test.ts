@@ -213,6 +213,6 @@ describe('testPaths with invoke and `after` branches', () => {
       replayTest(checkoutMachine, failure.fixture!, {
         sut: failing.sut
       })
-    ).rejects.toBeInstanceOf(ModelTestFailureError);
+    ).resolves.toBeInstanceOf(ModelTestFailureError);
   });
 });

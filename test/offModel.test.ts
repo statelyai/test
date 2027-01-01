@@ -82,7 +82,9 @@ describe('off-model events', () => {
     expect(failure.message).toMatch(/observed:\s+"stopped"/);
     await expect(
       replayTest(machine, failure.fixture!, { sut })
-    ).rejects.toThrow(/STOP \(off-model\)/);
+    ).resolves.toMatchObject({
+      message: expect.stringMatching(/STOP \(off-model\)/)
+    });
   });
 
   it("allows a refusal with offModel: 'rejected', as long as nothing changes", async () => {
@@ -357,7 +359,9 @@ describe('off-model events', () => {
       expect(failure.message).toMatch(/STOP \(off-model\)/);
       await expect(
         replayTest(machine, failure.fixture!, { sut })
-      ).rejects.toThrow(/STOP \(off-model\)/);
+      ).resolves.toMatchObject({
+        message: expect.stringMatching(/STOP \(off-model\)/)
+      });
     });
 
     it('rejects a ratio outside 0 to 1', async () => {

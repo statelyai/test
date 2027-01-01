@@ -179,7 +179,7 @@ describe('OpenCode with an XState machine', () => {
     expect(failure).toMatchObject(disagreement);
     await expect(
       replayTest(codeModeMachine, fixture, { sut: faulty })
-    ).rejects.toMatchObject(disagreement);
+    ).resolves.toMatchObject(disagreement);
     await expect(
       replayTest(codeModeMachine, fixture, { sut, expect: 'pass' })
     ).resolves.toMatchObject({

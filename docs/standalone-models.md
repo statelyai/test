@@ -36,5 +36,8 @@ separate choices that both move a script to the background. Its
 [test](https://github.com/statelyai/test/blob/main/test/model.test.ts) checks that either handoff can fail independently
 and records a duplicate background completion notice as a JSON fixture.
 Pass that fixture to `model.replay(fixture, { sut })` to replay the recorded
-event sequence. Use `expect: 'pass'` to check the fixed driver against the
-same fixture.
+event sequence. It resolves with the `ModelTestFailureError` when the replay
+fails at the recorded step, and throws when nothing fails or a different step
+fails. A different bug at the same step also resolves, so check the error's
+`cause`. See [Replay a failure](./failures.md#replay-a-failure). Use
+`expect: 'pass'` to check the fixed driver against the same fixture.

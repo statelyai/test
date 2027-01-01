@@ -345,7 +345,7 @@ describe('advanced property testing', () => {
           }
         }
       })
-    ).rejects.toBeInstanceOf(ModelTestFailureError);
+    ).resolves.toBeInstanceOf(ModelTestFailureError);
   });
 
   it('covers dynamic transition definitions', async () => {
@@ -714,23 +714,18 @@ describe('advanced property testing', () => {
     ]);
     expect(disposed).toBe(1);
 
-    let replayFailure!: ModelTestFailureError;
-    try {
-      await replayTest(machine, failure.fixture!, {
-        invariant: () => {},
-        temporal: [
-          {
-            type: 'until',
-            id: 'stay-active',
-            within: 10,
-            hold: ({ snapshot }) => snapshot.status === 'active',
-            until: () => false
-          }
-        ]
-      });
-    } catch (error) {
-      replayFailure = error as ModelTestFailureError;
-    }
+    const replayFailure = await replayTest(machine, failure.fixture!, {
+      invariant: () => {},
+      temporal: [
+        {
+          type: 'until',
+          id: 'stay-active',
+          within: 10,
+          hold: ({ snapshot }) => snapshot.status === 'active',
+          until: () => false
+        }
+      ]
+    });
     expect(replayFailure).toBeInstanceOf(ModelTestFailureError);
     expect(replayFailure.fixture?.temporalFailure?.id).toBe('stay-active');
 

@@ -345,7 +345,9 @@ it('preserves history in a fixture planned from a snapshot', async () => {
         restoreActor(flow, snapshot as Snapshot<unknown>).getSnapshot(),
       states
     })
-  ).rejects.toThrow('Remembered second state');
+  ).resolves.toMatchObject({
+    message: expect.stringContaining('Remembered second state')
+  });
 });
 
 it('counts stored replays toward a hard session budget before creating the SUT', async () => {

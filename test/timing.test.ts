@@ -92,11 +92,11 @@ describe('withTiming()', () => {
 
     const fixture = JSON.parse(JSON.stringify(failure!.fixture)) as TestFixture;
     for (let attempt = 0; attempt < 5; attempt++) {
-      const replayed = await caught(
-        replayTest(notesMachine, fixture, { sut: notesSut(false) })
-      );
+      const replayed = await replayTest(notesMachine, fixture, {
+        sut: notesSut(false)
+      });
       expect(replayed).toBeInstanceOf(ModelTestFailureError);
-      expect(replayed!.summary).toBe(failure!.summary);
+      expect(replayed.summary).toBe(failure!.summary);
     }
   });
 

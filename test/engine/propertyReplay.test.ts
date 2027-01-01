@@ -5,7 +5,7 @@ import {
   replayTest,
   type TestFixture
 } from '../../src/engine/index.ts';
-import { constant, randomAdapter } from './propertyTestAdapter.ts';
+import { constant, integer, randomAdapter } from './propertyTestAdapter.ts';
 
 const counterMachine = createMachine({
   id: 'counter',
@@ -52,18 +52,18 @@ describe('replayTest', () => {
     }
     expect(failure.fixture).toMatchObject({ formatVersion: 2 });
 
-    const replayed = (await replayTest(counterMachine, failure.fixture!, {
+    const replayed = await replayTest(counterMachine, failure.fixture!, {
       invariant: failingInvariant
-    }).catch((error) => error)) as ModelTestFailureError;
+    });
 
     expect(replayed).toBeInstanceOf(ModelTestFailureError);
     expect(replayed.trace.steps).toHaveLength(failure.trace.steps.length);
   });
 
   it('migrates a formatVersion 1 fixture', async () => {
-    const replayed = (await replayTest(counterMachine, legacyFixture, {
+    const replayed = await replayTest(counterMachine, legacyFixture, {
       invariant: failingInvariant
-    }).catch((error) => error)) as ModelTestFailureError;
+    });
 
     expect(replayed).toBeInstanceOf(ModelTestFailureError);
     expect(replayed.trace.steps).toHaveLength(1);
@@ -72,7 +72,7 @@ describe('replayTest', () => {
   });
 
   it('migrates prefix events from a formatVersion 1 fixture', async () => {
-    const replayed = (await replayTest(
+    const replayed = await replayTest(
       counterMachine,
       {
         ...legacyFixture,
@@ -81,7 +81,7 @@ describe('replayTest', () => {
         failedAt: 2
       },
       { invariant: failingInvariant }
-    ).catch((error) => error)) as ModelTestFailureError;
+    );
 
     expect(replayed).toBeInstanceOf(ModelTestFailureError);
     expect(replayed.trace.prefixEvents).toEqual([{ type: 'INC', value: 3 }]);
@@ -137,5 +137,149 @@ describe('replayTest', () => {
     ).rejects.toThrow(
       'Property replay did not reproduce the recorded failure at step 1'
     );
+  });
+
+  it('throws a failure at another step than the recorded one', async () => {
+    const events = [1, 1, 1].map((value) => ({ type: 'INC', value }));
+    const replay = (failsAt: number) =>
+      replayTest(
+        counterMachine,
+        { ...legacyFixture, events, failedAt: 2 },
+        {
+          invariant: ({ snapshot }) => {
+            if (snapshot.context.count === failsAt) {
+              throw new Error(`count is ${failsAt}`);
+            }
+          }
+        }
+      );
+
+    await expect(replay(2)).resolves.toMatchObject({
+      fixture: { failedAt: 2 }
+    });
+    await expect(replay(1)).rejects.toMatchObject({
+      name: 'ModelTestFailureError',
+      fixture: { failedAt: 1 }
+    });
+  });
+
+  it('throws a failure of a fixture that records none', async () => {
+    const passing: TestFixture = {
+      formatVersion: 2,
+      start: { type: 'input', input: undefined },
+      timeline: [
+        {
+          kind: 'event',
+          command: {
+            type: 'event',
+            event: { type: 'INC', value: 5 } as { type: string },
+            phase: 'generated',
+            origin: 'generator'
+          }
+        }
+      ]
+    };
+
+    await expect(
+      replayTest(counterMachine, passing, { invariant: failingInvariant })
+    ).rejects.toBeInstanceOf(ModelTestFailureError);
+  });
+
+  it('reproduces a failure after an `advance` without a SUT clock', async () => {
+    const failure: ModelTestFailureError = await propertyTest(counterMachine, {
+      adapter: randomAdapter({ seed: 7, numRuns: 20, maxCommands: 8 }),
+      events: { INC: constant({ value: 2 }) },
+      commands: { advance: integer(1, 10) },
+      invariant: failingInvariant
+    }).then(
+      () => expect.unreachable(),
+      (error) => error
+    );
+    expect(
+      failure.fixture!.timeline.map(({ command }) => command.type)
+    ).toContain('advance');
+
+    const replayed = await replayTest(counterMachine, failure.fixture!, {
+      invariant: failingInvariant
+    });
+    expect(replayed.trace.events).toEqual(failure.trace.events);
+  });
+
+  it('throws an observation divergence one step before a recorded invariant failure', async () => {
+    const INC = {
+      kind: 'event' as const,
+      command: {
+        type: 'event' as const,
+        event: { type: 'INC', value: 3 } as { type: string },
+        phase: 'generated' as const,
+        origin: 'generator' as const
+      }
+    };
+    const fixture: TestFixture = {
+      formatVersion: 2,
+      start: { type: 'input', input: undefined },
+      timeline: [INC, INC],
+      failedAt: 2
+    };
+    const replay = (drift: number) => {
+      let count = 0;
+      return replayTest(counterMachine, fixture, {
+        invariant: failingInvariant,
+        sut: {
+          create: () => ({
+            send: (event) => {
+              count += event.value + drift;
+            },
+            read: () => count
+          }),
+          projectModel: (snapshot) => snapshot.context.count
+        }
+      });
+    };
+
+    await expect(replay(0)).resolves.toMatchObject({
+      summary: expect.stringContaining('invariant failed')
+    });
+    // Both kinds of failure are recorded with `failedAt: 2`.
+    await expect(replay(1)).rejects.toMatchObject({
+      summary: 'Property observation diverged',
+      fixture: { failedAt: 2 }
+    });
+  });
+
+  it('reproduces an unmet temporal property after a trailing checkpoint', async () => {
+    const temporal = [
+      { type: 'eventually' as const, id: 'big', predicate: () => false }
+    ];
+    const failure: ModelTestFailureError = await propertyTest(counterMachine, {
+      adapter: randomAdapter({ seed: 1, numRuns: 20, maxCommands: 4 }),
+      events: { INC: constant({ value: 1 }) },
+      commands: { checkpoint: constant({ label: 'saved' }) },
+      temporal,
+      invariant: () => {}
+    }).then(
+      () => expect.unreachable(),
+      (error) => error
+    );
+    expect(failure.fixture!.timeline.at(-1)!.command.type).toBe('checkpoint');
+
+    const replayed = await replayTest(counterMachine, failure.fixture!, {
+      temporal
+    });
+    expect(replayed.summary).toBe(failure.summary);
+  });
+
+  it('types the result by `expect`', async () => {
+    const failure = await replayTest(counterMachine, legacyFixture, {
+      invariant: failingInvariant,
+      expect: 'failure'
+    });
+    const trace = await replayTest(counterMachine, legacyFixture, {
+      expect: 'pass'
+    });
+
+    expectTypeOf(failure.trace).toEqualTypeOf(trace);
+    expect(failure).toBeInstanceOf(ModelTestFailureError);
+    expect(trace.steps).toHaveLength(1);
   });
 });

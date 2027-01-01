@@ -199,16 +199,11 @@ describe('propertyTest with FastCheck', () => {
     }
 
     expect(error.fixture).toMatchObject({ formatVersion: 2, failedAt: 1 });
-    let replayed!: ModelTestFailureError;
-    try {
-      await replayTest(counterMachine, error.fixture!, {
-        invariant: ({ snapshot }) => {
-          expect(snapshot.context.count).toBeLessThan(10);
-        }
-      });
-    } catch (value) {
-      replayed = value as ModelTestFailureError;
-    }
+    const replayed = await replayTest(counterMachine, error.fixture!, {
+      invariant: ({ snapshot }) => {
+        expect(snapshot.context.count).toBeLessThan(10);
+      }
+    });
     expect(replayed).toBeInstanceOf(ModelTestFailureError);
     expect(replayed.trace.steps).toHaveLength(error.trace.steps.length);
   });

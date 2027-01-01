@@ -163,7 +163,7 @@ describe('testPaths / propertyTest symmetry', () => {
         replayTest(counterMachine, failure.fixture!, {
           sut: createSut({ stateCalls: [], metaCalls: [] }, 1)
         })
-      ).rejects.toBeInstanceOf(ModelTestFailureError);
+      ).resolves.toBeInstanceOf(ModelTestFailureError);
     }
   });
 });

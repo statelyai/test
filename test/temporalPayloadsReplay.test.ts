@@ -461,7 +461,7 @@ describe('replay (STA-6407)', () => {
     const replayFailure = await replayTest(machine, failure.fixture!, {
       invariant: () => {},
       reference
-    }).catch((error) => error);
+    });
     expect(replayFailure).toBeInstanceOf(ModelTestFailureError);
     expect(replayFailure.cause).toMatchObject({ referenceMatches: false });
   });
@@ -512,7 +512,7 @@ describe('replay (STA-6407)', () => {
     const replayFailure = await replayTest(machine, failure.fixture!, {
       invariant: () => {},
       sut
-    }).catch((error) => error);
+    });
     expect(replayFailure).toBeInstanceOf(ModelTestFailureError);
     expect(replayFailure.cause).toMatchObject({ sutMatches: false });
   });

@@ -195,18 +195,16 @@ describe('drain', () => {
       type: 'outcome',
       drain: true
     });
-    const replayed = await catchFailure(() =>
-      replayTest(payingCart, failure.fixture!, {
-        temporal: [
-          {
-            type: 'respond',
-            id: 'checkout-completes',
-            trigger: ({ snapshot }) => snapshot.matches('paying'),
-            response: ({ snapshot }) => snapshot.matches('done')
-          }
-        ]
-      })
-    );
+    const replayed = await replayTest(payingCart, failure.fixture!, {
+      temporal: [
+        {
+          type: 'respond',
+          id: 'checkout-completes',
+          trigger: ({ snapshot }) => snapshot.matches('paying'),
+          response: ({ snapshot }) => snapshot.matches('done')
+        }
+      ]
+    });
     expect(replayed.summary).toBe(failure.summary);
   });
 });

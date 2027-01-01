@@ -171,7 +171,7 @@ describe('executed mode', () => {
           }
         }
       })
-    ).rejects.toThrow(ModelTestFailureError);
+    ).resolves.toBeInstanceOf(ModelTestFailureError);
     expect(calls).toBe(0);
   });
 

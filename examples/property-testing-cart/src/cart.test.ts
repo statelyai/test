@@ -283,9 +283,9 @@ describe('cart', () => {
       expect(fixture).toBeDefined();
 
       // The fixture is plain JSON: commit it and the same failure is reproduced
-      // without generating anything. `replayTest()` expects the recorded
-      // failure to happen again, and throws `ReplayNotReproducedError`
-      // when it does not.
+      // without generating anything. `replayTest()` resolves with the failure
+      // when it happens again, and throws `ReplayNotReproducedError` when it
+      // does not.
       const reproduced = replayTest(cartMachine, fixture!, {
         sut: {
           create: () => {
@@ -299,7 +299,7 @@ describe('cart', () => {
         },
         invariant: () => {}
       });
-      await expect(reproduced).rejects.toBeInstanceOf(ModelTestFailureError);
+      await expect(reproduced).resolves.toBeInstanceOf(ModelTestFailureError);
     } finally {
       delete process.env.CART_BUG;
     }

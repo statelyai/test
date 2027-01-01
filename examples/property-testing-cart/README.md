@@ -240,7 +240,7 @@ same `ModelTestFailureError`, with a trace, a fixture, and coverage. Only
 
 The test produces the failure from test 3, takes `failure.fixture`, and
 replays it with `replayTest()`. The replay stops at the recorded failing step
-and throws the same `ModelTestFailureError`. No generator runs.
+and resolves with the same `ModelTestFailureError`. No generator runs.
 
 ## What a failure looks like
 
@@ -325,8 +325,8 @@ await replayTest(cartMachine, fixture as TestFixture, {
 });
 ```
 
-With the bug present, `replayTest()` throws the same `ModelTestFailureError`. With
-the bug fixed, it throws `ReplayNotReproducedError`:
+With the bug present, `replayTest()` resolves with the same
+`ModelTestFailureError`. With the bug fixed, it throws `ReplayNotReproducedError`:
 `Property replay did not reproduce the recorded failure at step 3`. Pass
 `expect: 'pass'` to keep the fixture as a regression test that must pass.
 

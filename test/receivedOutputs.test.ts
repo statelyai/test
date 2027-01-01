@@ -104,7 +104,9 @@ it('follows a received output and replays only the recorded branch', async () =>
       sut: coinSut('HEADS', matching),
       invariant: failOnClaim
     })
-  ).rejects.toThrow('Prize could not be claimed');
+  ).resolves.toMatchObject({
+    message: expect.stringContaining('Prize could not be claimed')
+  });
   expect(matching).toEqual(['FLIP', 'CLAIM_PRIZE']);
 
   const different: string[] = [];
@@ -279,6 +281,62 @@ it('stops replay before sending an input overtaken by a legal output', async () 
   });
   expect(sent).toEqual(['START']);
 });
+
+it.each(['unexpected output', 'receive error'] as const)(
+  'tells an earlier %s from the recorded failure of an input',
+  async (kind) => {
+    const fixture: TestFixture = {
+      formatVersion: 2,
+      start: { type: 'input', input: undefined },
+      receiveInputTypes: ['FLIP', 'CLAIM_PRIZE'],
+      timeline: (['FLIP', 'HEADS', 'CLAIM_PRIZE'] as const).map((type) => ({
+        kind: 'event',
+        command: {
+          type: 'event',
+          event: { type },
+          phase: 'generated',
+          origin: type === 'HEADS' ? 'receive' : 'generator'
+        }
+      })),
+      failedAt: 3
+    };
+    const replay = (recorded: TestFixture, sent: string[]) => {
+      let received = 0;
+      let flip!: () => void;
+      const flipped = new Promise<void>((resolve) => (flip = resolve));
+      return replayTest(coin, recorded, {
+        sut: {
+          create: () => ({
+            send: (event) => {
+              sent.push(event.type);
+              flip();
+            },
+            receive: async () => {
+              await flipped;
+              if (received++ === 0) return { type: 'HEADS' } as const;
+              if (kind === 'receive error') throw new Error('disconnected');
+              return { type: 'BANANA' } as const;
+            }
+          })
+        }
+      });
+    };
+
+    const sent: string[] = [];
+    const failure: ModelTestFailureError = await replay(fixture, sent).then(
+      () => expect.unreachable('resolved without sending CLAIM_PRIZE'),
+      (error) => error
+    );
+    expect(failure).toBeInstanceOf(ModelTestFailureError);
+    expect(failure.fixture!.timeline).toHaveLength(fixture.timeline.length);
+    expect(sent).toEqual(['FLIP']);
+
+    // The same failure is reproduced when it is the recorded one.
+    await expect(replay(failure.fixture!, [])).resolves.toMatchObject({
+      summary: failure.summary
+    });
+  }
+);
 
 it('aborts a timed-out receive and records a retryable receive step', async () => {
   const fixture: TestFixture = {

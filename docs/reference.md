@@ -430,11 +430,12 @@ disagree.
 
 ## `replayTest()`
 
-`replayTest(source, fixture, options)` resolves with the replayed `TestTrace`.
+`replayTest(source, fixture, options)` resolves with the
+`ModelTestFailureError` thrown at the recorded step, or with the replayed `TestTrace` when `expect` is `'pass'`.
 
 | Option | Default | Description |
 | --- | --- | --- |
-| `expect` | `'failure'` | `'failure'` stops at `failedAt` and throws the reproduced failure, or `ReplayNotReproducedError`. `'pass'` replays everything and lets any failure through. |
+| `expect` | `'failure'` | `'failure'` stops at `failedAt` and resolves with the failure at that step, whatever its cause. It throws `ReplayNotReproducedError` when nothing fails, and the failure itself when it happens at another step or the fixture records no failure. `'pass'` replays everything, resolves with the trace, and throws any failure. |
 | `invariant`, `temporal`, `sut`, `reference`, `states` | none | The oracles to replay against. |
 | `mode` | the fixture's mode | `'executed'` replays against a real actor with recorded outcomes stubbed. |
 | `actors` | none | Logic to provide before replaying. Executed mode only. |
