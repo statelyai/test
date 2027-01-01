@@ -203,6 +203,8 @@ export function sampleGenerator(
  * Whether two samples are certainly the same value. Only primitives, arrays and
  * plain objects are compared by content. Anything else, such as an `Error` or a
  * `File`, can differ in ways its keys don't show, so it only equals itself.
+ * Keys must match in enumerability too: an event is a spread of its payload, so
+ * it only gets the enumerable ones.
  */
 function isSameSample(
   left: unknown,
@@ -231,12 +233,14 @@ function isSameSample(
     return false;
   }
   const keys = Reflect.ownKeys(left);
+  const isEnumerable = Object.prototype.propertyIsEnumerable;
   const path = [...ancestors, left];
   return (
     keys.length === Reflect.ownKeys(right).length &&
     keys.every(
       (key) =>
         Object.hasOwn(right, key) &&
+        isEnumerable.call(left, key) === isEnumerable.call(right, key) &&
         isSameSample(
           (left as Record<PropertyKey, unknown>)[key],
           (right as Record<PropertyKey, unknown>)[key],

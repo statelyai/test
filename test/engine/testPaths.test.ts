@@ -519,6 +519,22 @@ describe('testPaths() repeated samples', () => {
     expect(await countPaths(() => ({ n: n++ }))).toBe(5);
   });
 
+  it('keeps samples whose fields differ in enumerability', async () => {
+    const hidden = (value: number, enumerable = false) =>
+      Object.defineProperty({}, 'value', { value, enumerable });
+    let n = 0;
+    expect(await countPaths(() => hidden(1, n++ > 0), 2)).toBe(4);
+    expect(await countPaths(() => ({ item: hidden(1, n++ > 2) }), 2)).toBe(4);
+    // A nested value reaches the event whole, with its hidden fields.
+    expect(await countPaths(() => ({ item: hidden(n++) }))).toBe(5);
+    expect(await countPaths(() => ({ item: hidden(1) }))).toBe(3);
+  });
+
+  it('keeps arrays that differ only in length', async () => {
+    let n = 0;
+    expect(await countPaths(() => ({ list: new Array(n++) }))).toBe(5);
+  });
+
   it('keeps distinct instances it cannot compare', async () => {
     let n = 0;
     expect(await countPaths(() => ({ e: new Error(String(n++)) }))).toBe(5);
