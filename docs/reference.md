@@ -111,9 +111,9 @@ In addition to the shared options:
 | `fromEvents` | none | Runs the single path built from this event sequence. Accepts the same events as `paths`. |
 | `strictReplay` | none | With `fromEvents` on an XState machine, rejects unhandled events before SUT setup. Use `start.snapshot` or `fromState` to replay from a snapshot. Pass `true` or `{ allowUnhandled: ({ snapshot, event }) => boolean }` for intentional no-ops. |
 | `cover` | none | Plans walks that collectively cover the named steps or consecutive step sequences before executing them. |
-| `samples` | `3` | Payloads sampled from each event case and outcome generator. An integer of at least `1`. |
+| `samples` | `3` | Payloads sampled from each event case and outcome generator. Repeated payloads count once. An integer of at least `1`. |
 | `seed` | `0` | Sampling seed. Each case samples from its own stream, so adding a case leaves the other cases' payloads unchanged. |
-| `limit` | `10_000` | Traversal steps before path generation throws. A context that grows without bound reaches it; merge states with `serializeState` or prune with `stopWhen`. |
+| `limit` | `10_000` | Traversal steps before path generation throws. Every event tried in every state is a step, including events listed in `events` that the state ignores (except with `'edges'`). A context that grows without bound reaches it; merge states with `serializeState` or prune with `stopWhen`. |
 | `stopWhen` | none | Stops expanding a state when it returns `true`. |
 | `toState` | none | Keeps only paths that end in a matching state. |
 | `fromState` | initial state | Starts traversal from this snapshot. |

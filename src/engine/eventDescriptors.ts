@@ -200,6 +200,64 @@ export function sampleGenerator(
 }
 
 /**
+ * Whether two samples are certainly the same value. Only primitives, arrays and
+ * plain objects are compared by content. Anything else, such as an `Error` or a
+ * `File`, can differ in ways its keys don't show, so it only equals itself.
+ */
+function isSameSample(
+  left: unknown,
+  right: unknown,
+  ancestors: readonly unknown[] = []
+): boolean {
+  if (Object.is(left, right)) {
+    return true;
+  }
+  if (
+    typeof left !== 'object' ||
+    typeof right !== 'object' ||
+    left === null ||
+    right === null ||
+    ancestors.includes(left)
+  ) {
+    return false;
+  }
+  const prototype = Object.getPrototypeOf(left);
+  if (
+    prototype !== Object.getPrototypeOf(right) ||
+    (prototype !== null &&
+      prototype !== Object.prototype &&
+      prototype !== Array.prototype)
+  ) {
+    return false;
+  }
+  const keys = Reflect.ownKeys(left);
+  const path = [...ancestors, left];
+  return (
+    keys.length === Reflect.ownKeys(right).length &&
+    keys.every(
+      (key) =>
+        Object.hasOwn(right, key) &&
+        isSameSample(
+          (left as Record<PropertyKey, unknown>)[key],
+          (right as Record<PropertyKey, unknown>)[key],
+          path
+        )
+    )
+  );
+}
+
+/** Drops samples that repeat an earlier one, keeping the order. */
+export function uniqueSamples<T>(values: readonly T[]): T[] {
+  const unique: T[] = [];
+  for (const value of values) {
+    if (!unique.some((other) => isSameSample(other, value))) {
+      unique.push(value);
+    }
+  }
+  return unique;
+}
+
+/**
  * The event descriptor `pick()` returns: a shrinkable index in `generate`,
  * and a `resolve` that picks the item at that index from the current snapshot.
  * @experimental

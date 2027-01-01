@@ -18,6 +18,7 @@ import {
   isEventDescriptorObject,
   normalizeEventDescriptors,
   sampleGenerator,
+  uniqueSamples,
   type AnyTestEventDescriptor,
   type NormalizedEventCase,
   type TestGenerator
@@ -202,7 +203,8 @@ interface PathOptions<
   readonly stopWhen?: (snapshot: TSnapshot) => boolean;
   /**
    * Concrete values sampled from each event case's `generate` before
-   * traversal. Must be an integer of at least `1`. Defaults to `3`.
+   * traversal. Repeated values count once. Must be an integer of at least `1`.
+   * Defaults to `3`.
    */
   readonly samples?: number;
   /**
@@ -320,7 +322,7 @@ function sampleTestOutcomes(
     for (const value of values) {
       assertGeneratedOutcome(value, src);
     }
-    sampled.set(src, values as readonly TestActorOutcome[]);
+    sampled.set(src, uniqueSamples(values as TestActorOutcome[]));
   }
   return sampled;
 }
@@ -457,6 +459,7 @@ function createEventExpander<
           }
           assertGeneratedPayload(value, eventCase.type);
         }
+        values = uniqueSamples(values);
       }
       drawn.set(eventCase.caseId, values);
     }
@@ -478,6 +481,7 @@ function createEventExpander<
         const descriptor: AnyTestEventDescriptor<TSnapshot, TEvent> =
           eventCase.descriptor;
         const generated = drawn.get(eventCase.caseId) ?? [undefined];
+        const events: TEvent[] = [];
         for (const value of generated) {
           const payload = descriptor.resolve
             ? descriptor.resolve({ snapshot, generated: value })
@@ -493,6 +497,12 @@ function createEventExpander<
           if (descriptor.when && !descriptor.when({ snapshot, event })) {
             continue;
           }
+          events.push(event);
+        }
+        // Different samples can resolve to the same payload in this state.
+        for (const event of descriptor.resolve
+          ? uniqueSamples(events)
+          : events) {
           caseIds.set(event, eventCase.caseId);
           expanded.push(event);
         }

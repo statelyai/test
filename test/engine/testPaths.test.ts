@@ -483,6 +483,78 @@ describe('testPaths() traversal bound', () => {
   });
 });
 
+describe('testPaths() repeated samples', () => {
+  const machine = createMachine({
+    initial: 'a',
+    states: {
+      a: { on: { GO: { target: 'b' } } },
+      b: { on: { BACK: { target: 'a' } } }
+    }
+  });
+  const countPaths = async (go: unknown, samples?: number) => {
+    const { results } = await testPaths(machine, {
+      pathGenerator: 'edges',
+      samples,
+      events: { GO: go, BACK: () => ({}) } as never
+    });
+    return results.length;
+  };
+
+  it('tries an event with identical samples once', async () => {
+    // The initial state, GO from `a`, and BACK from `b`.
+    expect(await countPaths(() => ({}))).toBe(3);
+    expect(await countPaths(() => ({ tags: [{ id: 1 }] }))).toBe(3);
+  });
+
+  it('counts identical samples once towards `limit`', async () => {
+    const events = { GO: () => ({}), BACK: () => ({}) };
+    // Two events in each of two states.
+    await expect(
+      testPaths(machine, { events, limit: 4 })
+    ).resolves.toBeDefined();
+  });
+
+  it('keeps samples that differ', async () => {
+    let n = 0;
+    expect(await countPaths(() => ({ n: n++ }))).toBe(5);
+  });
+
+  it('keeps distinct instances it cannot compare', async () => {
+    let n = 0;
+    expect(await countPaths(() => ({ e: new Error(String(n++)) }))).toBe(5);
+  });
+
+  it('keeps cyclic samples', async () => {
+    const cyclic = () => {
+      const payload: { self?: unknown } = {};
+      payload.self = payload;
+      return payload;
+    };
+    expect(
+      await testPaths(machine, {
+        pathGenerator: 'edges',
+        serializeEvent: (event) => event.type,
+        events: { GO: cyclic } as never
+      }).then(({ results }) => results.length)
+    ).toBe(5);
+  });
+
+  it('merges samples that resolve to the same payload', async () => {
+    let n = 0;
+    const go = {
+      generate: () => n++,
+      resolve: () => ({ item: 'only' })
+    };
+    expect(await countPaths(go)).toBe(3);
+  });
+
+  it('keeps payloads that only `resolve` makes different', async () => {
+    let n = 0;
+    const go = { generate: () => 0, resolve: () => ({ n: n++ }) };
+    expect(await countPaths(go)).toBe(5);
+  });
+});
+
 describe('executed-mode settling', () => {
   const tickMachine = (delay: number) =>
     createMachine({
