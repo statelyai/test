@@ -8,9 +8,18 @@
     "@statelyai/test-example-property-testing-playwright": "0.0.0"
   },
   "changesets": [
+    "dispose-timed-out-runs",
     "dst-sut-clock-seed",
+    "foreign-contract-violation",
+    "inspect-run-passed",
     "ordered-rounds",
+    "replay-expected-failure",
+    "seeded-timing",
+    "shared-source-frontier-results",
+    "short-readme",
     "statelyai-test-rename",
-    "temporal-drain-monitors"
+    "synthetic-event-paths",
+    "temporal-drain-monitors",
+    "watch-live"
   ]
 }
