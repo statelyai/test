@@ -1,5 +1,92 @@
 # @statelyai/test
 
+## 2.0.0-beta.10
+
+### Minor Changes
+
+- b73d2a8: With the `inspect` option, a run that passes now ends with a `test.passed` event, as a failing run ends with `test.failed`. An inspector can tell a step that is still running from one that has passed.
+- 2df3764: `replayTest()` with `expect: 'failure'` (the default) now resolves with the `ModelTestFailureError` when the replay fails at the recorded step, instead of throwing it. A different bug that fails at the same step also resolves, so check the error's `cause`. It still throws `ReplayNotReproducedError` when nothing fails, and throws the failure when the replay fails at a different step than the recorded one or the fixture comes from a passing run. The same applies to `replay()` on a standalone model.
+
+  ```ts
+  // Before
+  await expect(replayTest(machine, fixture, { sut })).rejects.toBeInstanceOf(
+    ModelTestFailureError
+  );
+
+  // After
+  const failure = await replayTest(machine, fixture, { sut });
+  console.log(failure.message);
+  ```
+
+  `expect: 'pass'` is unchanged.
+
+- 1a726d7: Added `withTiming()` (experimental), which finds bugs that only show up when a request is slow, overtaken by a later one, or lost. The model doesn't change. Calls the SUT makes through `context.timing` are held back for some steps and run in an order drawn from the run's seed, so `replayTest()` repeats a failure's timing from its fixture. The failure message lists when each call ran.
+
+  ```ts
+  sut: withTiming({
+    create: ({ timing }) => {
+      const app = createApp({ fetch: timing.wrap(fakeFetch, "fetch") });
+      return { send: (event) => app.send(event), read: () => app.state() };
+    },
+    projectModel: (snapshot) => snapshot.context,
+  });
+  ```
+
+- 19b3482: In `executed` mode, an invoke result on a path now resolves the actor named by its `actorId`. Previously, when several running actors shared a source, the result went to the oldest one and the path failed. Fixtures record the `actorId`; fixtures saved by earlier versions still replay.
+
+  `propertyTest()` accepts `frontiers` that contain invoke results and delays, and delivers them in `executed` mode. Previously, the actor rejected these events and the run continued from the wrong state. Declare the invoke sources that a frontier resolves in `outcomes`:
+
+  ```ts
+  await propertyTest(orderMachine, {
+    mode: "executed",
+    events: { SUBMIT: fc.constant({}) },
+    outcomes: {
+      chargeCard: fc.constant({ ok: true as const, output: { id: "ch_2" } }),
+    },
+    frontiers: paths,
+  });
+  ```
+
+  A run that ends up in a different state than such a frontier now fails with `Frontier not reached`.
+
+- a932d90: `testPaths()` accepts `paths` and `fromEvents` that contain invoke results and delays. In `executed` mode, it stubs the invoked actor with the listed result. Previously, the real service ran and the path failed.
+
+  ```ts
+  const paths = getShortestPaths(orderMachine, {
+    events: [
+      { type: "SUBMIT" },
+      {
+        type: "xstate.done.actor",
+        actorId: "order.charging:0",
+        output: { id: "ch_1" },
+      },
+    ],
+  });
+
+  await testPaths(orderMachine, { mode: "executed", paths });
+  ```
+
+- 804d2be: `testPaths()`, `propertyTest()`, `generateTestSuite()`, and `replayTest()` accept an opt-in `inspect` option that shows each step of the model in a live inspector while the test runs. `stepDelay` slows the steps down enough to watch.
+
+  ```ts
+  import { createInspector } from "@statelyai/sdk/inspect";
+
+  const inspector = createInspector({ launch: "browser" });
+  await inspector.ready;
+
+  await testPaths(cartMachine, {
+    events,
+    sut,
+    inspect: { inspector: inspector.inspect, stepDelay: 500 },
+  });
+  ```
+
+### Patch Changes
+
+- 1a5b427: A run that exceeds `timeout` or `interruptAfterTimeLimit` now disposes its SUT and reference sessions right away, with `passed: false`. Before, a run waiting for a hook that never settles was never disposed, which left servers, pages and fake timers behind.
+- 11812ce: `testPaths()` with `pathGenerator: 'edges'` now reports contract violations as `TestContractViolationError` even when the app builds its machines with a different copy of `xstate` than `@statelyai/test` uses.
+- b9112cd: The guides and API reference moved from the README to https://stately.ai/docs/packages/test. They are also included in the package, in `docs/`.
+
 ## 2.0.0-beta.9
 
 ### Minor Changes
