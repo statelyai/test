@@ -5,11 +5,12 @@ import type {
   Snapshot,
   SnapshotFrom
 } from 'xstate';
-import type {
-  TestSut,
-  TestSutContext,
-  TestSutSendContext,
-  TestSutSession
+import {
+  MissingHandlerError,
+  type TestSut,
+  type TestSutContext,
+  type TestSutSendContext,
+  type TestSutSession
 } from './engine/propertyTest.ts';
 
 type EventOfType<
@@ -30,7 +31,7 @@ type EventMapSession<
     readonly [TType in TEvent['type']]: (
       event: EventOfType<TEvent, TType>,
       context: TestSutSendContext<TSnapshot>
-    ) => void | Promise<void>;
+    ) => unknown;
   };
 };
 
@@ -57,7 +58,9 @@ export function createSut<TLogic extends AnyActorLogic>(
   return {
     projectModel: config.projectModel?.bind(config),
     projectSut: config.projectSut?.bind(config),
+    accepted: config.accepted?.bind(config),
     equivalent: config.equivalent?.bind(config),
+    agreement: config.agreement,
     complete: config.complete?.bind(config),
     create: async (context) => {
       const session = await config.create(context);
@@ -82,7 +85,7 @@ export function createSut<TLogic extends AnyActorLogic>(
               >['send'])
             : undefined;
           if (!handler) {
-            throw new Error(`No SUT handler configured for event "${type}"`);
+            throw new MissingHandlerError(type);
           }
           return handler.call(events, event, context);
         }

@@ -1453,6 +1453,17 @@ const ABANDON_GRACE_MS = 1_000;
 /** Most model states kept for the orders that fit ambiguous rounds. */
 const MAX_ROUND_STATES = 64;
 
+/**
+ * The SUT adapter can't send this event. A mistake in the test, so it is never
+ * taken for the SUT refusing the event.
+ * @internal
+ */
+export class MissingHandlerError extends Error {
+  public constructor(type: string) {
+    super(`No SUT handler configured for event "${type}"`);
+  }
+}
+
 /** The SUT's reply to one send: its result, or what it threw. */
 type PropertyReply =
   | { readonly threw: false; readonly result: unknown }
@@ -2652,7 +2663,11 @@ export class PropertyScenarioRunner<
   ): boolean {
     const accepted = this.sut?.accepted;
     if (reply.threw) {
-      return offModel && (policy === 'rejected' || !!accepted);
+      return (
+        offModel &&
+        (policy === 'rejected' || !!accepted) &&
+        !(reply.cause instanceof MissingHandlerError)
+      );
     }
     return accepted ? accepted(reply.result, event) !== offModel : true;
   }
@@ -2900,6 +2915,8 @@ export class PropertyScenarioRunner<
     for (const index of order) {
       const { event, caseId, policy } = events[index];
       const reply = replies[index];
+      const sendFailed =
+        reply.threw && reply.cause instanceof MissingHandlerError;
       await this.executeEvent(
         event,
         'generated',
@@ -2912,11 +2929,21 @@ export class PropertyScenarioRunner<
           index: round,
           sent: index,
           policy,
-          rejected:
-            reply.threw ||
-            (!!this.sut?.accepted && !this.sut.accepted(reply.result, event))
+          sendFailed,
+          rejected: reply.threw
+            ? !sendFailed
+            : !!this.sut?.accepted && !this.sut.accepted(reply.result, event)
         }
       );
+    }
+    for (const [index, reply] of replies.entries()) {
+      if (reply.threw && reply.cause instanceof MissingHandlerError) {
+        this.fail(
+          `SUT send failed for ${events[index].event.type}`,
+          reply.cause,
+          this.stableStep
+        );
+      }
     }
     const label = `[${events.map(({ event }) => event.type).join(' | ')}]`;
     const details = {
@@ -3994,6 +4021,7 @@ export class PropertyScenarioRunner<
       readonly index: number;
       readonly sent: number;
       readonly policy?: TestOffModelPolicy;
+      readonly sendFailed: boolean;
       readonly rejected: boolean;
     }
   ): Promise<void> {
@@ -4113,7 +4141,8 @@ export class PropertyScenarioRunner<
       snapshot,
       effects,
       transitionIds,
-      activeStateIds: this.getActiveStateIds(snapshot)
+      activeStateIds: this.getActiveStateIds(snapshot),
+      ...(round?.sendFailed ? { sutSendFailed: true } : {})
     };
     let sutRejected = round?.rejected ?? false;
     if (sendToSut) {
@@ -4124,7 +4153,10 @@ export class PropertyScenarioRunner<
       if (reply.threw) {
         // With `sut.accepted`, a throw is a refusal, which is right for an
         // off-model event; otherwise only `'rejected'` allows it.
-        if (offModel === 'rejected' || (offModel && this.sut?.accepted)) {
+        if (
+          (offModel === 'rejected' || (offModel && this.sut?.accepted)) &&
+          !(reply.cause instanceof MissingHandlerError)
+        ) {
           sutRejected = true;
         } else {
           this.timeline.push({ ...entry, sutSendFailed: true });

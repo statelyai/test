@@ -1,6 +1,7 @@
 import { createMachine, types } from 'xstate';
 import { expectTypeOf } from 'vitest';
-import { createSut } from '../src/index.ts';
+import * as fc from 'fast-check';
+import { createSut, ModelTestFailureError, propertyTest } from '../src/index.ts';
 import { testPaths } from '../src/paths.ts';
 
 const counter = createMachine({
@@ -76,6 +77,68 @@ it.each(['UNHANDLED', 'toString'])(
   }
 );
 
+describe('a missing handler is not a refusal', () => {
+  const machine = createMachine({
+    schemas: { events: { GO: types<{}>() } }
+  });
+  const missing = {
+    cause: expect.objectContaining({
+      message: 'No SUT handler configured for event "GO"'
+    })
+  };
+  const sut = (accepted?: () => boolean) =>
+    createSut(machine, {
+      accepted,
+      // @ts-expect-error GO has no handler
+      create: () => ({ events: {} })
+    });
+
+  it('with `accepted`', async () => {
+    await expect(
+      testPaths(machine, { fromEvents: [{ type: 'GO' }], sut: sut(() => true) })
+    ).rejects.toMatchObject(missing);
+  });
+
+  it.each([undefined, 2])(
+    "with `offModel: 'rejected'` and concurrency %s",
+    async (concurrency) => {
+      await expect(
+        propertyTest(machine, {
+          seed: 1,
+          events: { GO: { generate: fc.constant({}), offModel: 'rejected' } },
+          concurrency,
+          sut: sut()
+        })
+      ).rejects.toMatchObject(missing);
+    }
+  );
+
+  it('marks the whole round as failed sends in the trace', async () => {
+    const failure = (await propertyTest(machine, {
+      seed: 1,
+      numRuns: 1,
+      maxCommands: 2,
+      endOnFailure: true,
+      events: { GO: { generate: fc.constant({}), offModel: 'rejected' } },
+      concurrency: 2,
+      sut: sut()
+    }).catch((error) => error)) as ModelTestFailureError;
+
+    expect(failure).toBeInstanceOf(ModelTestFailureError);
+    const { steps } = failure.trace;
+    expect(steps).toHaveLength(2);
+    for (const step of steps) {
+      expect(step).toMatchObject({
+        command: { event: { type: 'GO' }, round: 0 },
+        sutSendFailed: true
+      });
+      expect(step).not.toHaveProperty('sutRejected');
+    }
+    expect(failure.message).toContain('(SUT send failed)');
+    expect(failure.message).not.toContain('SUT rejected');
+  });
+});
+
 it('requires a handler for each declared event', () => {
   if (false) {
     createSut(counter, {
@@ -118,4 +181,56 @@ it('compares observations from class adapters with their original receivers', as
       sut: { model: 1, observed: 0 }
     })
   });
+});
+
+it('passes a handler’s result to `accepted`', async () => {
+  const accepted = vi.fn((result: unknown) => result === 'ok');
+  const sutReplying = (reply: string) =>
+    createSut(counter, {
+      create: () => ({
+        events: { ADD: () => reply, RESET: async () => reply }
+      }),
+      accepted
+    });
+  const fromEvents = [{ type: 'ADD', amount: 1 }, { type: 'RESET' }] as const;
+
+  await testPaths(counter, { fromEvents, sut: sutReplying('ok') });
+  expect(accepted.mock.calls).toEqual([
+    ['ok', { type: 'ADD', amount: 1 }],
+    ['ok', { type: 'RESET' }]
+  ]);
+  await expect(
+    testPaths(counter, { fromEvents, sut: sutReplying('refused') })
+  ).rejects.toThrow(/ADD/);
+});
+
+it('lets the SUT lag as `agreement` allows', async () => {
+  const sutWith = (agreement: 'every-step' | { within: number }) =>
+    createSut(counter, {
+      create: () => {
+        let count = 0;
+        let shown = 0;
+        return {
+          events: {
+            ADD: ({ amount }) => {
+              shown = count;
+              count += amount;
+            },
+            RESET: () => {
+              count = 0;
+              shown = 0;
+            }
+          },
+          read: () => shown
+        };
+      },
+      projectModel: (snapshot) => snapshot.context.count,
+      agreement
+    });
+  const fromEvents = [{ type: 'ADD', amount: 1 }, { type: 'RESET' }] as const;
+
+  await testPaths(counter, { fromEvents, sut: sutWith({ within: 1 }) });
+  await expect(
+    testPaths(counter, { fromEvents, sut: sutWith('every-step') })
+  ).rejects.toThrow(/diverged/);
 });
