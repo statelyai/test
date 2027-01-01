@@ -520,8 +520,8 @@ describe('inspect', () => {
         reported.filter((s) => s.startsWith('xstate.init'))
       ).toHaveLength(1);
 
-      // The attempt goes on and passes, which must not be shown.
-      expect(await disposals[0]).toBe(true);
+      // The attempt goes on until its next command, which must not be shown.
+      expect(await disposals[0]).toBe(false);
       await new Promise((resolve) => setTimeout(resolve, 100));
       expect(steps()).toEqual(reported);
     }

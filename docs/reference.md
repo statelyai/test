@@ -269,7 +269,7 @@ runner sends that event. Configure payload generation in the runner's
 | `equivalent(model, observed)` | Compares the projections. Defaults to structural deep equality. |
 | `agreement` | `'every-step'` (the default) fails on the first step where the projections differ. `{ within }` lets the SUT lag: each observation may match the model's projection from any of the last `within` steps (or `{ ms }`), and the run must end, after draining, with the two equal. |
 | `accepted(result, event)` | Says whether the SUT accepted the event, from `send()`'s result. Must be `true` for on-model events and `false` for off-model ones. A throwing send for an off-model event counts as `false`; for an on-model event it fails with `SUT send failed`. |
-| `complete({ passed, failure })` | Called once when the campaign ends, after every session was disposed. `failure` is the error the campaign throws. |
+| `complete({ passed, failure })` | Called once when the campaign ends, after every session was disposed. A run that exceeded its time limit may leave a session open for longer: one that takes more than a second to dispose, or one whose `create()` is still pending, which is disposed once it is created. `failure` is the error the campaign throws. |
 
 `TestSutSession`, returned by `create()`:
 
@@ -284,7 +284,7 @@ runner sends that event. Configure payload generation in the runner's
 | `checkpoint(label?)` | Handles a `checkpoint` command. |
 | `stop()` | Handles a `stop` command. |
 | `check()` | Runs after every stable step, after the comparison. Throws to fail the step with `SUT check failed after N steps`. |
-| `dispose({ passed, failure })` | Tears the session down at the end of the run. `failure` is the run's `ModelTestFailureError`, when an oracle failed. |
+| `dispose({ passed, failure })` | Tears the session down at the end of the run. `failure` is the run's `ModelTestFailureError`, when an oracle failed. A run that exceeds `timeout` or `interruptAfterTimeLimit` is disposed right away, with `passed: false`, even if one of its hooks never settles. A `dispose` that was already running at that point keeps the result it was given. |
 
 `reference` has the same structure: `create()` returns
 `{ transition(event), read(), stop?, dispose? }`, and `projectModel` is

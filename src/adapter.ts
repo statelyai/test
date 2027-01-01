@@ -455,7 +455,10 @@ class FastCheckAdapter implements TestAdapter<FastCheckGeneratorKind> {
     ) => {
       if (!unfinished) return;
       timedOut = true;
-      await unfinished.failInspection(new Error(message));
+      const attempt = unfinished;
+      unfinished = undefined;
+      await attempt.failInspection(new Error(message));
+      await attempt.abandon();
     };
     const runCommands = async (
       generated: Iterable<
@@ -468,7 +471,6 @@ class FastCheckAdapter implements TestAdapter<FastCheckGeneratorKind> {
       scheduler: fc.Scheduler | undefined,
       runSeed: number
     ) => {
-      await failUnfinished();
       const runner = request.createRunner();
       if (timedOut) {
         // Every later attempt shrinks the timeout.
@@ -556,6 +558,12 @@ class FastCheckAdapter implements TestAdapter<FastCheckGeneratorKind> {
           async (generated, runSeed) =>
             runCommands(generated, undefined, runSeed)
         );
+    // Between attempts, so that cleaning up after an attempt that timed out
+    // does not count towards the time limit of the next one.
+    property.beforeEach(async (previousHook) => {
+      await previousHook();
+      await failUnfinished();
+    });
     const {
       maxCommands: _,
       replayPath: __,
