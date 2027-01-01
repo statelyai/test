@@ -21,12 +21,13 @@ test('removing an item still fails', async () => {
 });
 ```
 
-By default (`expect: 'failure'`), `replayTest()` expects the recorded failure
-to happen again. It stops at the recorded failing step and resolves with the
-reproduced `ModelTestFailureError`, so you can log its `message` or check its
-`cause`. When nothing fails, it throws `ReplayNotReproducedError`. When the
-replay fails at a different step, it throws that failure, because it is not the
-recorded one. A fixture from a passing run records no failure, so any failure
+By default (`expect: 'failure'`), `replayTest()` expects a failure at the
+recorded failing step. It stops there and resolves with the
+`ModelTestFailureError`. A different bug that fails at the same step also
+resolves, so check the error's `message` or `cause` to confirm that it is the
+original one. When nothing fails, `replayTest()` throws
+`ReplayNotReproducedError`. When the replay fails at a different step, it throws
+that failure. A fixture from a passing run records no failure, so any failure
 is thrown.
 
 Once the bug is fixed, pass `expect: 'pass'` to keep the fixture as a

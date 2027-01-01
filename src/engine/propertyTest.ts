@@ -6514,6 +6514,14 @@ function assertReplayFixtureClockEvents(
   }
 }
 
+/** Whether the entry records reading a SUT output, not a command sent to it. */
+function isReceiveEntry({ command }: PortableTestTimelineEntry): boolean {
+  return (
+    command.type === 'receive' ||
+    (command.type === 'event' && command.origin === 'receive')
+  );
+}
+
 function normalizeFixtureTimeline(
   fixture: TestFixture | LegacyPortablePropertyReplayFixture
 ): readonly PortableTestTimelineEntry[] {
@@ -6612,8 +6620,8 @@ export interface ReplayTestOptions<TSource extends ActorLogic<any, any, any>> {
   /** Actor logic to provide before replaying. Executed mode only. */
   readonly actors?: Readonly<Record<string, ActorLogic<any, any, any>>>;
   /**
-   * `'failure'` (the default) expects the fixture to reproduce its recorded
-   * failure. Resolves with that failure, and throws
+   * `'failure'` (the default) expects a failure at the recorded step.
+   * Resolves with that failure, whatever its cause, and throws
    * {@link ReplayNotReproducedError} when nothing fails. A failure at a
    * different step than the recorded one, or any failure of a fixture from a
    * passing run, is thrown. `'pass'` expects the whole timeline to replay
@@ -6763,12 +6771,7 @@ export async function replayTest<TSource extends ActorLogic<any, any, any>>(
   const receivedInputs =
     fixture.formatVersion === 2 ? fixture.receiveInputTypes : undefined;
   const hasReceivedOutputs =
-    receivedInputs !== undefined ||
-    timeline.some(
-      ({ command }) =>
-        command.type === 'receive' ||
-        (command.type === 'event' && command.origin === 'receive')
-    );
+    receivedInputs !== undefined || timeline.some(isReceiveEntry);
   if (hasReceivedOutputs) {
     runner.setReceiveInputs(
       receivedInputs ??
@@ -6832,11 +6835,15 @@ export async function replayTest<TSource extends ActorLogic<any, any, any>>(
       // A fixture from a passing run has no recorded failure to reproduce, and
       // a failure at another step is not the recorded one. `failedAt` counts
       // differ between kinds of failures and after an `advance`, so compare
-      // the timeline, which ends at the recorded failure. The events of a
-      // version 1 fixture can go on past it.
+      // the timeline, which ends at the recorded failure. A failing SUT output
+      // read before the recorded input takes that input's place, so the last
+      // entries must also be of the same kind. The events of a version 1
+      // fixture can go on past the failure.
       failedAt !== undefined &&
       (fixture.formatVersion === 2
-        ? error.fixture?.timeline.length === timeline.length
+        ? error.fixture?.timeline.length === timeline.length &&
+          error.fixture.timeline.slice(-1).some(isReceiveEntry) ===
+            timeline.slice(-1).some(isReceiveEntry)
         : error.fixture?.failedAt === failedAt)
     ) {
       return error as unknown as ModelTestFailureError<
