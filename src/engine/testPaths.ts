@@ -459,7 +459,11 @@ function createEventExpander<
           }
           assertGeneratedPayload(value, eventCase.type);
         }
-        values = uniqueSamples(values);
+        // Compare what the event gets: `fc.record()` varies the payload's
+        // prototype, which the event does not keep.
+        values = uniqueSamples(
+          values.map((value) => ({ ...(value as object | undefined) }))
+        );
       }
       drawn.set(eventCase.caseId, values);
     }

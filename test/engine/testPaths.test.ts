@@ -530,6 +530,41 @@ describe('testPaths() repeated samples', () => {
     expect(await countPaths(() => ({ item: hidden(1) }))).toBe(3);
   });
 
+  it('ignores the prototype of a payload', async () => {
+    let n = 0;
+    const payload = () =>
+      Object.assign(n++ % 2 ? Object.create(null) : {}, { value: 1 });
+    expect(await countPaths(payload)).toBe(3);
+  });
+
+  it('tries an invoke source with identical outcomes once', async () => {
+    const invoking = createMachine({
+      initial: 'loading',
+      states: {
+        loading: {
+          invoke: {
+            src: 'load',
+            onDone: { target: 'done' },
+            onError: { target: 'failed' }
+          }
+        },
+        done: {},
+        failed: {}
+      }
+    });
+    const countOutcomes = async (output: () => unknown) =>
+      (
+        await testPaths(invoking, {
+          pathGenerator: 'edges',
+          outcomes: { load: () => ({ ok: true as const, output: output() }) }
+        })
+      ).results.length;
+    let n = 0;
+    // The initial state, `onDone` per distinct output, and `onError`.
+    expect(await countOutcomes(() => ({ id: 1 }))).toBe(3);
+    expect(await countOutcomes(() => ({ id: n++ }))).toBe(5);
+  });
+
   it('keeps arrays that differ only in length', async () => {
     let n = 0;
     expect(await countPaths(() => ({ list: new Array(n++) }))).toBe(5);
