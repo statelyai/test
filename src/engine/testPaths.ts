@@ -323,10 +323,16 @@ function sampleTestOutcomes(
       assertGeneratedOutcome(value, src);
     }
     // `fc.record()` varies the outcome's prototype, which the step does not keep.
+    // The fields are read rather than spread, since they can be inherited.
     sampled.set(
       src,
       uniqueSamples(
-        (values as TestActorOutcome[]).map((value) => ({ ...value }))
+        (values as TestActorOutcome[]).map(
+          (value): TestActorOutcome =>
+            value.ok
+              ? { ok: true, output: value.output }
+              : { ok: false, error: value.error }
+        )
       )
     );
   }

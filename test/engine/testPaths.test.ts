@@ -587,6 +587,31 @@ describe('testPaths() repeated samples', () => {
     expect(results).toHaveLength(2);
   });
 
+  it('keeps inherited fields of an outcome', async () => {
+    class Loaded {
+      get ok() {
+        return true as const;
+      }
+      get output() {
+        return { id: 1 };
+      }
+    }
+    const invoking = createMachine({
+      initial: 'loading',
+      states: {
+        loading: { invoke: { src: 'load', onDone: { target: 'done' } } },
+        done: {}
+      }
+    });
+    const { results } = await testPaths(invoking, {
+      pathGenerator: 'edges',
+      outcomes: { load: () => new Loaded() }
+    });
+    expect(results.at(-1)!.path.steps.at(-1)!.event).toMatchObject({
+      output: { id: 1 }
+    });
+  });
+
   it('keeps arrays that differ only in length', async () => {
     let n = 0;
     expect(await countPaths(() => ({ list: new Array(n++) }))).toBe(5);
