@@ -483,6 +483,176 @@ describe('testPaths() traversal bound', () => {
   });
 });
 
+describe('testPaths() repeated samples', () => {
+  const machine = createMachine({
+    initial: 'a',
+    states: {
+      a: { on: { GO: { target: 'b' } } },
+      b: { on: { BACK: { target: 'a' } } }
+    }
+  });
+  const countPaths = async (go: unknown, samples?: number) => {
+    const { results } = await testPaths(machine, {
+      pathGenerator: 'edges',
+      samples,
+      events: { GO: go, BACK: () => ({}) } as never
+    });
+    return results.length;
+  };
+
+  it('tries an event with identical samples once', async () => {
+    // The initial state, GO from `a`, and BACK from `b`.
+    expect(await countPaths(() => ({}))).toBe(3);
+    expect(await countPaths(() => ({ tags: [{ id: 1 }] }))).toBe(3);
+  });
+
+  it('counts identical samples once towards `limit`', async () => {
+    const events = { GO: () => ({}), BACK: () => ({}) };
+    // Two events in each of two states.
+    await expect(
+      testPaths(machine, { events, limit: 4 })
+    ).resolves.toBeDefined();
+  });
+
+  it('keeps samples that differ', async () => {
+    let n = 0;
+    expect(await countPaths(() => ({ n: n++ }))).toBe(5);
+  });
+
+  it('keeps samples whose fields differ in enumerability', async () => {
+    const hidden = (value: number, enumerable = false) =>
+      Object.defineProperty({}, 'value', { value, enumerable });
+    let n = 0;
+    expect(await countPaths(() => hidden(1, n++ > 0), 2)).toBe(4);
+    expect(await countPaths(() => ({ item: hidden(1, n++ > 2) }), 2)).toBe(4);
+    // A nested value reaches the event whole, with its hidden fields.
+    expect(await countPaths(() => ({ item: hidden(n++) }))).toBe(5);
+    expect(await countPaths(() => ({ item: hidden(1) }))).toBe(3);
+  });
+
+  it('ignores the prototype of a payload', async () => {
+    let n = 0;
+    const payload = () =>
+      Object.assign(n++ % 2 ? Object.create(null) : {}, { value: 1 });
+    expect(await countPaths(payload)).toBe(3);
+  });
+
+  it('tries an invoke source with identical outcomes once', async () => {
+    const invoking = createMachine({
+      initial: 'loading',
+      states: {
+        loading: {
+          invoke: {
+            src: 'load',
+            onDone: { target: 'done' },
+            onError: { target: 'failed' }
+          }
+        },
+        done: {},
+        failed: {}
+      }
+    });
+    const countOutcomes = async (output: () => unknown) =>
+      (
+        await testPaths(invoking, {
+          pathGenerator: 'edges',
+          outcomes: { load: () => ({ ok: true as const, output: output() }) }
+        })
+      ).results.length;
+    let n = 0;
+    // The initial state, `onDone` per distinct output, and `onError`.
+    expect(await countOutcomes(() => ({ id: 1 }))).toBe(3);
+    expect(await countOutcomes(() => ({ id: n++ }))).toBe(5);
+  });
+
+  it('ignores the prototype of an outcome', async () => {
+    const invoking = createMachine({
+      initial: 'loading',
+      states: {
+        loading: { invoke: { src: 'load', onDone: { target: 'done' } } },
+        done: {}
+      }
+    });
+    let n = 0;
+    const load = () =>
+      Object.assign(n++ % 2 ? Object.create(null) : {}, {
+        ok: true as const,
+        output: { id: 1 }
+      });
+    const { results } = await testPaths(invoking, {
+      pathGenerator: 'edges',
+      outcomes: { load }
+    });
+    // The initial state and one `onDone`.
+    expect(results).toHaveLength(2);
+  });
+
+  it('keeps inherited fields of an outcome', async () => {
+    class Loaded {
+      get ok() {
+        return true as const;
+      }
+      get output() {
+        return { id: 1 };
+      }
+    }
+    const invoking = createMachine({
+      initial: 'loading',
+      states: {
+        loading: { invoke: { src: 'load', onDone: { target: 'done' } } },
+        done: {}
+      }
+    });
+    const { results } = await testPaths(invoking, {
+      pathGenerator: 'edges',
+      outcomes: { load: () => new Loaded() }
+    });
+    expect(results.at(-1)!.path.steps.at(-1)!.event).toMatchObject({
+      output: { id: 1 }
+    });
+  });
+
+  it('keeps arrays that differ only in length', async () => {
+    let n = 0;
+    expect(await countPaths(() => ({ list: new Array(n++) }))).toBe(5);
+  });
+
+  it('keeps distinct instances it cannot compare', async () => {
+    let n = 0;
+    expect(await countPaths(() => ({ e: new Error(String(n++)) }))).toBe(5);
+  });
+
+  it('keeps cyclic samples', async () => {
+    const cyclic = () => {
+      const payload: { self?: unknown } = {};
+      payload.self = payload;
+      return payload;
+    };
+    expect(
+      await testPaths(machine, {
+        pathGenerator: 'edges',
+        serializeEvent: (event) => event.type,
+        events: { GO: cyclic } as never
+      }).then(({ results }) => results.length)
+    ).toBe(5);
+  });
+
+  it('merges samples that resolve to the same payload', async () => {
+    let n = 0;
+    const go = {
+      generate: () => n++,
+      resolve: () => ({ item: 'only' })
+    };
+    expect(await countPaths(go)).toBe(3);
+  });
+
+  it('keeps payloads that only `resolve` makes different', async () => {
+    let n = 0;
+    const go = { generate: () => 0, resolve: () => ({ n: n++ }) };
+    expect(await countPaths(go)).toBe(5);
+  });
+});
+
 describe('executed-mode settling', () => {
   const tickMachine = (delay: number) =>
     createMachine({
