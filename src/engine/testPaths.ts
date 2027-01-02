@@ -322,7 +322,13 @@ function sampleTestOutcomes(
     for (const value of values) {
       assertGeneratedOutcome(value, src);
     }
-    sampled.set(src, uniqueSamples(values as TestActorOutcome[]));
+    // `fc.record()` varies the outcome's prototype, which the step does not keep.
+    sampled.set(
+      src,
+      uniqueSamples(
+        (values as TestActorOutcome[]).map((value) => ({ ...value }))
+      )
+    );
   }
   return sampled;
 }

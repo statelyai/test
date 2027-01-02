@@ -565,6 +565,28 @@ describe('testPaths() repeated samples', () => {
     expect(await countOutcomes(() => ({ id: n++ }))).toBe(5);
   });
 
+  it('ignores the prototype of an outcome', async () => {
+    const invoking = createMachine({
+      initial: 'loading',
+      states: {
+        loading: { invoke: { src: 'load', onDone: { target: 'done' } } },
+        done: {}
+      }
+    });
+    let n = 0;
+    const load = () =>
+      Object.assign(n++ % 2 ? Object.create(null) : {}, {
+        ok: true as const,
+        output: { id: 1 }
+      });
+    const { results } = await testPaths(invoking, {
+      pathGenerator: 'edges',
+      outcomes: { load }
+    });
+    // The initial state and one `onDone`.
+    expect(results).toHaveLength(2);
+  });
+
   it('keeps arrays that differ only in length', async () => {
     let n = 0;
     expect(await countPaths(() => ({ list: new Array(n++) }))).toBe(5);
